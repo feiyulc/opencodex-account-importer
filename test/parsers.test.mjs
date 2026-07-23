@@ -1,0 +1,104 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { detectAndParse, parseCpaCodexAuthFile, parseSub2ApiExport } from "../src/parsers.mjs";
+
+function jwt(payload) {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${encode({ alg: "none" })}.${encode(payload)}.signature`;
+}
+
+test("严格识别 CPA Codex 单文件并读取 access JWT exp", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex",
+    account_id: "acct-1",
+    chatgpt_account_id: "acct-1",
+    email: "User@example.com",
+    access_token: jwt({ exp: 2000000000 }),
+    refresh_token: "refresh-placeholder",
+    id_token: "id-placeholder",
+  }, "fixture.json");
+  assert.equal(account.sourceFormat, "cliproxyapi-codex");
+  assert.equal(account.accountId, "acct-1");
+  assert.equal(account.email, "user@example.com");
+  assert.equal(account.expiresAt, 2000000000000);
+  assert.equal(account.expiresAtSource, "access_token.jwt.exp.unverified");
+});
+
+test("CPA account_id 与 chatgpt_account_id 不一致时拒绝", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex", account_id: "a", chatgpt_account_id: "b", email: "a@example.com", access_token: "a.b.c", refresh_token: "r",
+  }), { code: "IDENTITY_MISMATCH" });
+});
+
+test("非 codex type 不会被当作 CPA", () => {
+  assert.throws(() => parseCpaCodexAuthFile({ type: "openai", account_id: "a", access_token: "a.b.c", refresh_token: "r" }), { code: "NOT_CPA_CODEX" });
+  assert.throws(() => parseCpaCodexAuthFile({ type: "Codex", account_id: "a", access_token: "a.b.c", refresh_token: "r" }), { code: "NOT_CPA_CODEX" });
+});
+
+test("CPA 放在数组包装中拒绝，不回退为 Antigravity", () => {
+  assert.throws(() => detectAndParse([{ type: "codex", account_id: "acct-1", email: "a@example.com", access_token: jwt({ exp: 2000000000 }), refresh_token: "r" }]), { code: "INVALID_CPA_SHAPE" });
+});
+
+test("CPA 只有顶层 chatgpt_account_id 时拒绝猜测", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex", chatgpt_account_id: "acct-1", email: "a@example.com", access_token: jwt({ exp: 2000000000 }), refresh_token: "r",
+  }), { code: "MISSING_FIELD" });
+});
+
+test("CPA expired 优先于 access JWT exp", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex", account_id: "acct-1", email: "a@example.com", access_token: jwt({ exp: 2000000000 }), refresh_token: "r", expired: "2030-01-01T00:00:00.000Z",
+  });
+  assert.equal(account.expiresAt, Date.parse("2030-01-01T00:00:00.000Z"));
+  assert.equal(account.expiresAtSource, "cpa.expired");
+});
+
+test("CPA 无 expired 且 access JWT 无 exp 时拒绝", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex", account_id: "acct-1", email: "a@example.com", access_token: "opaque-access-token", refresh_token: "r",
+  }), { code: "MISSING_EXPIRY" });
+});
+
+test("CPA 缺少顶层 email 时拒绝猜测", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex", account_id: "acct-1", access_token: jwt({ exp: 2000000000, email: "claim@example.com" }), refresh_token: "r",
+  }), { code: "MISSING_FIELD" });
+});
+
+test("CPA 令牌 claim 与 account_id 冲突时拒绝", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex", account_id: "acct-1", email: "a@example.com", access_token: jwt({ exp: 2000000000, chatgpt_account_id: "acct-other" }), refresh_token: "r",
+  }), { code: "TOKEN_IDENTITY_MISMATCH" });
+});
+
+test("Sub2API envelope 支持 GPT OAuth，不要求 CPA 顶层 type", () => {
+  const [account] = parseSub2ApiExport({ accounts: [{ platform: "openai", email: "gpt@example.com", credentials: {
+    access_token: jwt({ exp: 2000000000, chatgpt_account_id: "acct-2" }), refresh_token: "refresh-placeholder", chatgpt_account_id: "acct-2",
+  } }] }, "sub2api.json");
+  assert.equal(account.sourceFormat, "sub2api-openai-oauth");
+  assert.equal(account.accountId, "acct-2");
+});
+
+test("Sub2API xAI OAuth 缺少身份时拒绝追加不可去重账号", () => {
+  assert.throws(() => parseSub2ApiExport({ accounts: [{ platform: "grok", credentials: {
+    access_token: "access-placeholder", refresh_token: "refresh-placeholder",
+  } }] }), { code: "MISSING_IDENTITY" });
+});
+
+test("Sub2API Agent Identity 走独立分支", () => {
+  const [account] = parseSub2ApiExport({ accounts: [{ platform: "openai", credentials: {
+    auth_mode: "agentIdentity", chatgpt_account_id: "agent-1", agent_private_key: "PRIVATE", agent_runtime_id: "runtime-1", task_id: "task-1",
+  } }] });
+  assert.equal(account.kind, "codex-agent-identity");
+  assert.equal(account.authMode, "agentIdentity");
+});
+
+test("Antigravity array is detected separately", () => {
+  const [account] = detectAndParse([{ email: "google@example.com", refresh_token: "google-refresh", project_id: "project-1" }], "antigravity.json");
+  assert.equal(account.sourceFormat, "antigravity-tools");
+  assert.equal(account.provider, "google-antigravity");
+});
+
+test("CPA 缺 refresh token 时 fail closed", () => {
+  assert.throws(() => parseCpaCodexAuthFile({ type: "codex", account_id: "a", email: "a@example.com", access_token: "access" }), { code: "MISSING_FIELD" });
+});

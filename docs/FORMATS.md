@@ -1,0 +1,111 @@
+# Supported Export Formats
+
+本文档只展示字段结构。所有值都是占位符，不能直接作为可用凭证。
+
+## CLIProxyAPI / CPA Codex
+
+CPA 必须是单个根对象：
+
+```json
+{
+  "type": "codex",
+  "account_id": "account-placeholder",
+  "chatgpt_account_id": "account-placeholder",
+  "email": "user@example.com",
+  "plan_type": "free",
+  "id_token": "id-token-placeholder",
+  "access_token": "access-token-with-exp-placeholder",
+  "refresh_token": "refresh-token-placeholder",
+  "last_refresh": "2026-01-01T00:00:00.000Z",
+  "expired": "2026-01-01T01:00:00.000Z"
+}
+```
+
+`expired` 缺失时，工具要求 access token JWT 内存在数值型 `exp`。`last_refresh` 不是过期时间。
+
+## Sub2API Envelope
+
+Sub2API 使用 `accounts[].credentials`。OpenAI OAuth 示例：
+
+```json
+{
+  "accounts": [
+    {
+      "name": "OpenAI account",
+      "platform": "openai",
+      "credentials": {
+        "access_token": "access-token-placeholder",
+        "refresh_token": "refresh-token-placeholder",
+        "chatgpt_account_id": "account-placeholder",
+        "email": "user@example.com",
+        "plan_type": "plus"
+      }
+    }
+  ]
+}
+```
+
+Agent Identity 示例：
+
+```json
+{
+  "accounts": [
+    {
+      "name": "Agent Identity account",
+      "platform": "openai",
+      "credentials": {
+        "auth_mode": "agentIdentity",
+        "chatgpt_account_id": "account-placeholder",
+        "email": "user@example.com",
+        "agent_runtime_id": "runtime-placeholder",
+        "agent_private_key": "private-key-placeholder",
+        "task_id": "task-placeholder"
+      }
+    }
+  ]
+}
+```
+
+xAI/Grok 示例：
+
+```json
+{
+  "accounts": [
+    {
+      "name": "Grok account",
+      "platform": "grok",
+      "credentials": {
+        "access_token": "access-token-placeholder",
+        "refresh_token": "refresh-token-placeholder",
+        "sub": "account-placeholder",
+        "email": "user@example.com",
+        "expires_at": "2026-01-01T01:00:00.000Z"
+      }
+    }
+  ]
+}
+```
+
+## Antigravity Tools
+
+常见导出是 refresh-only 数组：
+
+```json
+[
+  {
+    "email": "user@example.com",
+    "refresh_token": "refresh-token-placeholder"
+  }
+]
+```
+
+工具也接受单对象以及包含可选 `access_token`、`expires_at`、`project_id` 的账号对象。
+
+## Adding a Format Variant
+
+如果上游工具更改字段：
+
+1. 提供官方源码、schema 或完全脱敏的字段结构。
+2. 不要把格式变化塞进其他 parser 的模糊 fallback。
+3. 添加独立识别条件和 fail-closed 测试。
+4. 验证 dry-run 和错误输出不包含凭证。

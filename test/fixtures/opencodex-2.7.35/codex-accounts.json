@@ -1,0 +1,12 @@
+{
+  "fixture-gpt": {
+    "generation": 1,
+    "refreshGrantFingerprint": "fixture-fingerprint",
+    "credential": {
+      "accessToken": "access-fixture",
+      "refreshToken": "refresh-fixture",
+      "expiresAt": 2000000000000,
+      "chatgptAccountId": "fixture-account"
+    }
+  }
+}

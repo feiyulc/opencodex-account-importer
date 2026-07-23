@@ -1,0 +1,33 @@
+{
+  "providers": {
+    "openai": {
+      "adapter": "openai-responses",
+      "baseUrl": "https://chatgpt.com/backend-api/codex",
+      "authMode": "forward",
+      "codexAccountMode": "pool"
+    },
+    "xai": {
+      "adapter": "openai-chat",
+      "baseUrl": "https://api.x.ai/v1",
+      "authMode": "oauth",
+      "defaultModel": "grok-4.5"
+    },
+    "google-antigravity": {
+      "adapter": "google",
+      "baseUrl": "https://daily-cloudcode-pa.googleapis.com",
+      "authMode": "oauth",
+      "googleMode": "cloud-code-assist",
+      "defaultModel": "gemini-3.6-flash"
+    }
+  },
+  "codexAccounts": [
+    {
+      "id": "fixture-gpt",
+      "email": "fixture@example.com",
+      "plan": "team",
+      "chatgptAccountId": "fixture-account",
+      "isMain": false
+    }
+  ],
+  "activeCodexAccountId": "fixture-gpt"
+}

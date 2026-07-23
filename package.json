@@ -1,0 +1,46 @@
+{
+  "name": "opencodex-account-importer",
+  "version": "0.1.0",
+  "description": "Import existing Antigravity Tools, Sub2API, and CLIProxyAPI credentials into OpenCodex without OAuth login.",
+  "keywords": [
+    "opencodex",
+    "cliproxyapi",
+    "sub2api",
+    "antigravity",
+    "oauth",
+    "account-import"
+  ],
+  "homepage": "https://github.com/feiyulc/opencodex-account-importer#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/feiyulc/opencodex-account-importer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/feiyulc/opencodex-account-importer/issues"
+  },
+  "type": "module",
+  "bin": {
+    "ocx-import": "bin/ocx-import.mjs"
+  },
+  "scripts": {
+    "test": "node --test",
+    "check:syntax": "node --check bin/ocx-import.mjs && node --check src/parsers.mjs && node --check src/opencodex-target.mjs",
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "check:package": "node scripts/smoke-package.mjs",
+    "check": "npm run check:syntax && npm run check:secrets && npm test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "bin/ocx-import.mjs",
+    "bin/ocx-import.cmd",
+    "src/",
+    "README.md",
+    "LICENSE"
+  ]
+}

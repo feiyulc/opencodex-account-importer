@@ -1,0 +1,14 @@
+node_modules/
+npm-debug.log*
+*.tgz
+.DS_Store
+.env
+.env.*
+.opencodex/
+backups/
+exports/
+credentials/
+antigravity_accounts_*.json
+sub2api-account-*.json
+cliproxyapi-*.json
+cpa-codex-*.json

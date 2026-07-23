@@ -1,0 +1,53 @@
+name: Bug report
+description: Report an importer failure without exposing credentials
+title: "[Bug]: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Never paste real access tokens, refresh tokens, ID tokens, private keys, or account export files. Revoke any credential that has already been exposed.
+  - type: input
+    id: version
+    attributes:
+      label: Importer version
+      placeholder: 0.1.0
+    validations:
+      required: true
+  - type: input
+    id: opencodex
+    attributes:
+      label: OpenCodex version
+      placeholder: 2.7.35
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Export source
+      options:
+        - CLIProxyAPI / CPA
+        - Sub2API
+        - Antigravity Tools
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Reproduction
+      description: Use field names and placeholder values only.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Sanitized output
+      description: Remove all credentials and personal identifiers before submitting.
+  - type: checkboxes
+    id: safety
+    attributes:
+      label: Credential safety
+      options:
+        - label: I confirmed this report contains no real token, private key, or account export.
+          required: true
