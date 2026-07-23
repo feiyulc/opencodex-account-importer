@@ -1,6 +1,6 @@
 # Team Account Identity and macOS One-Click Import Design
 
-Status: approved direction, pending implementation plan
+Status: approved 2026-07-24; implementation plan written
 
 ## Context
 
@@ -53,13 +53,15 @@ One shared helper serializes this key unambiguously and is used by CLI deduplica
 
 The importer does not add `chatgptUserId` to OpenCodex's `CodexAccount` or credential records because OpenCodex 2.7.35 does not define that field.
 
-Instead, the importer's deterministic pool record ID is derived from the stable user identity. Each stored credential keeps the shared workspace `chatgptAccountId` required by OpenCodex requests.
+Instead, the importer's deterministic pool record ID is derived from the stable user identity. Its readable prefix uses only stable provider/kind labels, never mutable email. Each stored credential keeps the shared workspace `chatgptAccountId` required by OpenCodex requests.
 
 Existing-record lookup follows this order:
 
 1. Deterministic importer record ID for the normalized user identity.
-2. Exact provider, credential kind, workspace ID, and normalized email match, which updates records created by importer versions before user-ID support. If more than one legacy record matches, the importer fails closed instead of choosing one.
-3. Workspace-only matching remains available only to credential kinds whose existing identity rules permit it. OpenAI OAuth never uses workspace-only matching because its parser requires email.
+2. For an account that now has `userId`, its exact deterministic email-fallback ID, which upgrades the same account from email identity without creating a duplicate.
+3. Exact provider, credential kind, workspace ID, and normalized email match among records created before user-ID-aware deterministic IDs. If more than one legacy record matches, the importer fails closed instead of choosing one.
+4. A user-key deterministic record for a different user is never treated as an email-migration candidate, even if workspace and email match. When an input lacks `userId` and only such records match, the importer fails closed because it cannot determine which user to update.
+5. Workspace-only matching remains available only to credential kinds whose existing identity rules permit it. OpenAI OAuth never uses workspace-only matching because its parser requires email.
 
 The importer does not rename a matched legacy pool record. Later imports continue to find it through the deterministic key or the constrained legacy match. This prevents one Team user from overwriting another while preserving repeat-import updates, including when a later export adds `userId` to an account previously identified by email.
 
@@ -106,6 +108,7 @@ The application processes one file or one folder per run. Folder imports process
 - Parser tests cover explicit user ID, token-derived user ID, missing user ID fallback, and conflicting IDs.
 - CLI tests cover multiple users sharing one workspace and exact duplicate elimination.
 - Target tests cover five distinct pool records, re-import of one user, migration by email, active-account behavior, and OpenCodex verification.
+- Target tests also cover two user IDs with the same workspace/email, email-fallback-to-user-ID migration, and fail-closed behavior when a user-less export cannot identify an existing user-key record.
 - Existing CPA, Cockpit, Sub2API xAI, Agent Identity, and Antigravity tests remain passing.
 - macOS installer tests verify generated application paths and reject non-macOS execution through injectable platform checks.
 - A local smoke test compiles and launches the application handler with a placeholder export and isolated `OPENCODEX_HOME`.
