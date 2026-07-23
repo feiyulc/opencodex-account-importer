@@ -1,4 +1,5 @@
 node_modules/
+.worktrees/
 npm-debug.log*
 *.tgz
 .DS_Store
