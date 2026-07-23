@@ -56,13 +56,19 @@ node bin/ocx-import.mjs --help
 
 ## 给 Codex / Claude Code 的一句话
 
-仓库公开后，可以直接把下面这句话交给 Codex、Claude Code 或其他终端代理：
+把导出 JSON 文件或文件夹附加到消息中，或在消息里写出它的完整路径，然后把下面整句话交给 Codex、Claude Code 或其他终端代理：
 
 ```text
-请安装 github:feiyulc/opencodex-account-importer，然后对我指定的导出 JSON 先执行 ocx-import --dry-run；只读取该文件，不要打印、上传或提交任何 access_token、refresh_token、id_token 或私钥。
+请安装并使用 GitHub 仓库 github:feiyulc/opencodex-account-importer，
+把我在本次消息中附加或指定的 Sub2API、CLIProxyAPI/CPA 或 Antigravity Tools 导出 JSON 转换并正式导入本机 OpenCodex：
+先确认 Node.js 版本不低于 20 并执行 npm install -g github:feiyulc/opencodex-account-importer，
+单个 JSON 用 ocx-import --file "<JSON完整路径>" --dry-run、文件夹用 ocx-import --dir "<文件夹完整路径>" --dry-run 做格式和写入前校验；
+校验成功后不要停在预览，也不需要再次询问，立即用相同命令去掉 --dry-run 完成正式导入，最后执行 ocx-import --verify；
+不要打印、上传、复制或提交任何 access_token、refresh_token、id_token、私钥、邮箱或原始 JSON 内容，
+只向我报告识别到的来源格式、导入/更新/跳过数量、备份目录和最终验证结果。
 ```
 
-这句话是使用说明，不是当前仓库已经发布的证明；在 GitHub 仓库创建前，代理无法从该 URL 安装。
+这条指令会先用 dry-run 阻止格式错误或部分失败写入，但最终目标是完成正式导入；只有 dry-run 失败时代理才应停止并报告脱敏错误。
 
 ## 快速使用
 
