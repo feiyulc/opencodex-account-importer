@@ -5,6 +5,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { detectAndParse } from "../src/parsers.mjs";
 import { applyAccountsToOpenCodex, verifyOpenCodex } from "../src/opencodex-target.mjs";
 
 const fixtureRoot = fileURLToPath(new URL("./fixtures/opencodex-2.7.35", import.meta.url));
@@ -28,6 +29,21 @@ test("CPA OAuth is written to Codex pool and verifies without exposing token in 
   assert.equal(store[id].credential.refreshToken, "refresh-placeholder");
   assert.equal(verifyOpenCodex(root).ok, true);
   assert.equal(JSON.stringify(result).includes("access-placeholder"), false);
+});
+
+test("Cockpit Tools Codex account is written to OpenCodex pool", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-test-"));
+  const [account] = detectAndParse([{
+    type: "codex",
+    account_id: "cockpit-target",
+    email: "cockpit-target@example.com",
+    access_token: "header.eyJleHAiOjIwMDAwMDAwMDB9.signature",
+    refresh_token: "cockpit-refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }], "cockpit.json");
+  const result = applyAccountsToOpenCodex(root, [account]);
+  assert.equal(result.imported.length, 1);
+  assert.equal(verifyOpenCodex(root).ok, true);
 });
 
 test("refresh-only Antigravity account is retained in OAuth pool", () => {

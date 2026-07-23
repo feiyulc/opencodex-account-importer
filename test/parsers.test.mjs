@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detectAndParse, parseCpaCodexAuthFile, parseSub2ApiExport } from "../src/parsers.mjs";
+import { detectAndParse, parseCpaCodexAuthFile, parseCockpitTools, parseSub2ApiExport } from "../src/parsers.mjs";
 
 function jwt(payload) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -35,8 +35,26 @@ test("非 codex type 不会被当作 CPA", () => {
   assert.throws(() => parseCpaCodexAuthFile({ type: "Codex", account_id: "a", access_token: "a.b.c", refresh_token: "r" }), { code: "NOT_CPA_CODEX" });
 });
 
-test("CPA 放在数组包装中拒绝，不回退为 Antigravity", () => {
-  assert.throws(() => detectAndParse([{ type: "codex", account_id: "acct-1", email: "a@example.com", access_token: jwt({ exp: 2000000000 }), refresh_token: "r" }]), { code: "INVALID_CPA_SHAPE" });
+test("Cockpit Tools Codex 根数组独立识别", () => {
+  const [account] = parseCockpitTools([{
+    type: "codex",
+    account_id: "cockpit-acct-1",
+    email: "cockpit@example.com",
+    access_token: jwt({ exp: 2000000000, chatgpt_account_id: "cockpit-acct-1" }),
+    id_token: jwt({ "https://api.openai.com/auth": { chatgpt_account_id: "cockpit-acct-1" } }),
+    refresh_token: "cockpit-refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }], "cockpit.json");
+  assert.equal(account.sourceFormat, "cockpit-tools-codex");
+  assert.equal(account.accountId, "cockpit-acct-1");
+  assert.equal(account.expiresAtSource, "cpa.expired");
+});
+
+test("Cockpit Tools 混合数组 fail closed，CPA accounts 包装也拒绝", () => {
+  const row = { type: "codex", account_id: "acct-1", email: "a@example.com", access_token: jwt({ exp: 2000000000 }), refresh_token: "r" };
+  assert.throws(() => detectAndParse([row, { email: "google@example.com", refresh_token: "google-refresh" }]), { code: "INVALID_CODEX_SHAPE" });
+  assert.throws(() => detectAndParse({ accounts: [row] }), { code: "INVALID_CODEX_SHAPE" });
+  assert.throws(() => detectAndParse([{ ...row, type: "Codex" }]), { code: "INVALID_CODEX_SHAPE" });
 });
 
 test("CPA 只有顶层 chatgpt_account_id 时拒绝猜测", () => {

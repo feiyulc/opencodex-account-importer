@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.2.0 - 2026-07-23
+
+- Add strict Cockpit Tools Codex root-array parsing.
+- Keep CPA single-object parsing separate and fail closed on mixed arrays.
+- Document Cockpit Tools fields and agent-assisted formal import workflow.
+
 ## 0.1.0 - 2026-07-23
 
 - Add strict CLIProxyAPI Codex OAuth parser.

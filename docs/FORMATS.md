@@ -23,6 +23,27 @@ CPA 必须是单个根对象：
 
 `expired` 缺失时，工具要求 access token JWT 内存在数值型 `exp`。`last_refresh` 不是过期时间。
 
+## Cockpit Tools Codex
+
+Cockpit Tools 使用只包含 Codex 对象的根数组。它不是 CPA 单对象，也不是 Sub2API `accounts` envelope：
+
+```json
+[
+  {
+    "type": "codex",
+    "account_id": "account-placeholder",
+    "email": "user@example.com",
+    "id_token": "id-token-placeholder",
+    "access_token": "access-token-with-exp-placeholder",
+    "refresh_token": "refresh-token-placeholder",
+    "last_refresh": "2026-01-01T00:00:00.000Z",
+    "expired": "2026-01-01T01:00:00.000Z"
+  }
+]
+```
+
+每个元素都必须是对象，且 `type` 必须精确等于 `codex`；数组混入其他来源或放进 `accounts` 包装时会拒绝。`expired` 缺失时，同样要求 access token JWT 内存在数值型 `exp`。
+
 ## Sub2API Envelope
 
 Sub2API 使用 `accounts[].credentials`。OpenAI OAuth 示例：

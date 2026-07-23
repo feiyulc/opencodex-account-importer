@@ -50,15 +50,15 @@ function planFrom(row) {
   return plan || undefined;
 }
 
-function normalizeCpa(row, source) {
+function normalizeCodexRow(row, source, sourceFormat, formatLabel) {
   if (!row || typeof row !== "object" || Array.isArray(row)) {
-    throw new ImportFormatError("CPA Codex 文件必须是一个 JSON 对象", "INVALID_CPA_SHAPE");
+    throw new ImportFormatError(`${formatLabel} 账号必须是一个 JSON 对象`, "INVALID_CODEX_SHAPE");
   }
   if (row.type !== "codex") {
-    throw new ImportFormatError("不是 CPA Codex 文件: type 必须严格等于 codex", "NOT_CPA_CODEX");
+    throw new ImportFormatError(`不是 ${formatLabel}: type 必须严格等于 codex`, "NOT_CODEX_FORMAT");
   }
   if (Object.hasOwn(row, "id_token") && typeof row.id_token !== "string") {
-    throw new ImportFormatError("CPA 字段 id_token 必须是字符串", "INVALID_FIELD_TYPE");
+    throw new ImportFormatError(`${formatLabel} 字段 id_token 必须是字符串`, "INVALID_FIELD_TYPE");
   }
   const accessToken = nonEmpty(row.access_token, "access_token");
   const refreshToken = nonEmpty(row.refresh_token, "refresh_token");
@@ -70,14 +70,14 @@ function normalizeCpa(row, source) {
   const accessMeta = jwtMetadata(accessToken);
   const tokenIds = tokenAccountIds(accessToken, row.id_token);
   if (tokenIds.some((tokenId) => tokenId !== accountId)) {
-    throw new ImportFormatError("令牌中的 chatgpt_account_id 与 CPA account_id 不一致", "TOKEN_IDENTITY_MISMATCH");
+    throw new ImportFormatError(`令牌中的 chatgpt_account_id 与 ${formatLabel} account_id 不一致`, "TOKEN_IDENTITY_MISMATCH");
   }
   const email = nonEmpty(row.email, "email").toLowerCase();
   let expiresAt = 0;
   let expiresAtSource = "missing";
   if (Object.hasOwn(row, "expired")) {
     if (typeof row.expired !== "string" || !row.expired.trim() || !Number.isFinite(Date.parse(row.expired))) {
-      throw new ImportFormatError("CPA 字段 expired 必须是有效时间字符串", "INVALID_EXPIRY");
+      throw new ImportFormatError(`${formatLabel} 字段 expired 必须是有效时间字符串`, "INVALID_EXPIRY");
     }
     expiresAt = Date.parse(row.expired);
     expiresAtSource = "cpa.expired";
@@ -85,12 +85,12 @@ function normalizeCpa(row, source) {
     expiresAt = accessMeta.expiresAt;
     expiresAtSource = "access_token.jwt.exp.unverified";
   } else {
-    throw new ImportFormatError("CPA 文件缺少有效 expired，且 access_token JWT 没有数值型 exp", "MISSING_EXPIRY");
+    throw new ImportFormatError(`${formatLabel} 文件缺少有效 expired，且 access_token JWT 没有数值型 exp`, "MISSING_EXPIRY");
   }
   return {
     provider: "openai",
     kind: "codex-oauth",
-    sourceFormat: "cliproxyapi-codex",
+    sourceFormat,
     source,
     accountId,
     email,
@@ -102,8 +102,25 @@ function normalizeCpa(row, source) {
   };
 }
 
+function normalizeCpa(row, source) {
+  if (!row || typeof row !== "object" || Array.isArray(row)) {
+    throw new ImportFormatError("CPA Codex 文件必须是一个 JSON 对象", "INVALID_CPA_SHAPE");
+  }
+  if (row.type !== "codex") {
+    throw new ImportFormatError("不是 CPA Codex 文件: type 必须严格等于 codex", "NOT_CPA_CODEX");
+  }
+  return normalizeCodexRow(row, source, "cliproxyapi-codex", "CPA Codex");
+}
+
 export function parseCpaCodexAuthFile(value, source = "unknown") {
   return normalizeCpa(value, source);
+}
+
+export function parseCockpitTools(value, source = "unknown") {
+  if (!Array.isArray(value) || value.length === 0 || !value.every((row) => row && typeof row === "object" && !Array.isArray(row) && row.type === "codex")) {
+    throw new ImportFormatError("Cockpit Tools Codex 文件必须是只包含 type=codex 对象的根数组", "INVALID_COCKPIT_SHAPE");
+  }
+  return value.map((row) => normalizeCodexRow(row, source, "cockpit-tools-codex", "Cockpit Tools Codex"));
 }
 
 function parseAgentIdentity(row, credentials, source) {
@@ -234,8 +251,13 @@ export function detectAndParse(value, source = "unknown") {
   }
   if (Array.isArray(value) || Array.isArray(value?.accounts)) {
     const rows = Array.isArray(value) ? value : value.accounts;
-    if (rows.some((row) => row && typeof row === "object" && text(row.type).toLowerCase() === "codex")) {
-      throw new ImportFormatError("CPA Codex 必须是单个根对象，不能放在数组或 accounts 包装中", "INVALID_CPA_SHAPE");
+    const codexRows = rows.filter((row) => row && typeof row === "object" && !Array.isArray(row) && text(row.type) === "codex");
+    const codexLikeRows = rows.filter((row) => row && typeof row === "object" && !Array.isArray(row) && text(row.type).toLowerCase() === "codex");
+    if (Array.isArray(value) && rows.length > 0 && codexRows.length === rows.length) {
+      return parseCockpitTools(value, source);
+    }
+    if (codexLikeRows.length > 0) {
+      throw new ImportFormatError("Codex 导出必须是 CPA 单对象或 Cockpit Tools Codex 根数组，不能混入其他格式或放在 accounts 包装中", "INVALID_CODEX_SHAPE");
     }
     const hints = rows.filter((row) => row && typeof row === "object").map((row) => `${text(row.platform)} ${text(row.name)} ${text(row.type)}`.toLowerCase()).join(" ");
     if (hints.includes("grok") || hints.includes("xai") || hints.includes("openai") || hints.includes("gpt") || rows.some((row) => row?.credentials)) {

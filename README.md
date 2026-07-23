@@ -10,17 +10,18 @@
 
 ## 解决什么问题
 
-很多用户已经在 Antigravity Tools、Sub2API 或 CLIProxyAPI（CPA）中积累了多个账号。逐个打开浏览器重新授权既慢，也容易把账号弄混。本工具读取这些工具已经导出的 JSON，完成格式识别、账号去重、备份和 OpenCodex 配置写入。
+很多用户已经在 Antigravity Tools、Sub2API、CLIProxyAPI（CPA）或 Cockpit Tools 中积累了多个账号。逐个打开浏览器重新授权既慢，也容易把账号弄混。本工具读取这些工具已经导出的 JSON，完成格式识别、账号去重、备份和 OpenCodex 配置写入。
 
 ## 支持格式
 
 | 来源 | 识别内容 | OpenCodex 目标 |
 | --- | --- | --- |
 | CLIProxyAPI / CPA | 严格的 Codex 单账号 OAuth JSON | `codex-accounts.json` + `config.json` |
+| Cockpit Tools | 根数组中的 Codex OAuth 账号 | `codex-accounts.json` + `config.json` |
 | Sub2API | OpenAI OAuth、Agent Identity、Grok/xAI OAuth | GPT pool 或 OAuth provider |
 | Antigravity Tools | 账号数组、refresh-only 导出、含 access token 的导出 | `google-antigravity` OAuth pool |
 
-CPA 不是 Sub2API envelope。CPA 必须是单个根对象，`type` 精确等于 `codex`，并包含非空 `access_token`、`refresh_token`、`account_id`、`email`。如果同时出现 `chatgpt_account_id`，它必须与 `account_id` 一致；工具不会猜测字段含义，也不会把 CPA 数组误判成 Antigravity。
+CPA 不是 Sub2API envelope。CPA 必须是单个根对象，`type` 精确等于 `codex`，并包含非空 `access_token`、`refresh_token`、`account_id`、`email`。如果同时出现 `chatgpt_account_id`，它必须与 `account_id` 一致；工具不会猜测字段含义，也不会把 CPA 数组误判成 Antigravity。Cockpit Tools 是独立的根数组格式：数组中的每个对象都必须满足同样的 Codex 字段校验，混合数组会拒绝。
 
 完整的脱敏字段示例见 [docs/FORMATS.md](docs/FORMATS.md)。
 
