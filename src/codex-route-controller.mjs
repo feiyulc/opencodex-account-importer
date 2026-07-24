@@ -14,7 +14,6 @@ import { homedir } from "node:os";
 import { dirname, join, delimiter } from "node:path";
 import { spawnSync } from "node:child_process";
 import {
-  ROUTE_BASE_URL,
   ROUTE_PROVIDER,
   applyLocalRoute,
   disableLocalRoute,
@@ -110,6 +109,26 @@ function opencodexEndpoint(options) {
   return { hostname, port, baseUrl: `http://${host}:${port}` };
 }
 
+function providerBaseUrl(endpoint) {
+  return `${endpoint.baseUrl}/v1`;
+}
+
+function rootTomlString(content, key) {
+  const lines = String(content).replaceAll("\r\n", "\n").split("\n");
+  const rootLines = lines.slice(0, lines.findIndex((line) => /^\s*\[/.test(line)) < 0
+    ? lines.length
+    : lines.findIndex((line) => /^\s*\[/.test(line)));
+  const pattern = new RegExp(`^\\s*${key}\\s*=\\s*(["'])(.*)\\1\\s*(?:#.*)?$`);
+  const match = rootLines.map((line) => line.match(pattern)).find(Boolean);
+  if (!match) return null;
+  if (match[1] === "'") return match[2];
+  try {
+    return JSON.parse(`"${match[2]}"`);
+  } catch {
+    return null;
+  }
+}
+
 function parseDoctor(stdout) {
   const start = stdout.indexOf("{");
   if (start < 0) return null;
@@ -130,6 +149,29 @@ function configCheckOk(doctor) {
   return doctor?.report?.checks?.["config.load"]?.status === "ok";
 }
 
+async function requireValidCodexConfig(options) {
+  const doctor = await runDoctor(options);
+  if (!configCheckOk(doctor)) {
+    throw new CodexRouteControllerError("Codex 当前配置无法解析", "CODEX_CONFIG_INVALID");
+  }
+  return doctor;
+}
+
+function requireCatalogReference(content, options) {
+  if (rootTomlString(content, "model_catalog_json") !== options.catalogPath) {
+    throw new CodexRouteControllerError(
+      "Codex 未引用 OpenCodex 模型目录",
+      "ROUTE_CATALOG_NOT_CONFIGURED",
+    );
+  }
+  if (!existsSync(options.catalogPath)) {
+    throw new CodexRouteControllerError(
+      "未找到 OpenCodex 模型目录文件",
+      "ROUTE_CATALOG_MISSING",
+    );
+  }
+}
+
 function postRouteDoctorOk(doctor) {
   const config = doctor?.report?.checks?.["config.load"];
   const auth = doctor?.report?.checks?.["auth.credentials"];
@@ -146,10 +188,14 @@ function ensurePrivateDirectory(path) {
 function atomicWrite(path, content) {
   ensurePrivateDirectory(dirname(path));
   const temporary = join(dirname(path), `.${Date.now()}-${process.pid}.tmp`);
-  writeFileSync(temporary, content, { mode: 0o600 });
-  chmodSync(temporary, 0o600);
-  renameSync(temporary, path);
-  chmodSync(path, 0o600);
+  try {
+    writeFileSync(temporary, content, { mode: 0o600 });
+    chmodSync(temporary, 0o600);
+    renameSync(temporary, path);
+    chmodSync(path, 0o600);
+  } finally {
+    if (existsSync(temporary)) rmSync(temporary, { force: true });
+  }
 }
 
 function timestamp(now) {
@@ -225,13 +271,12 @@ export function classifyModelFamilies(modelIds) {
 
 async function enableRoute(options) {
   const endpoint = opencodexEndpoint(options);
+  const baseUrl = providerBaseUrl(endpoint);
   if (!existsSync(options.codexConfigPath)) {
     throw new CodexRouteControllerError("未找到 Codex config.toml", "CODEX_CONFIG_MISSING");
   }
-  const preflight = await runDoctor(options);
-  if (!configCheckOk(preflight)) {
-    throw new CodexRouteControllerError("Codex 当前配置无法解析", "CODEX_CONFIG_INVALID");
-  }
+  await requireValidCodexConfig(options);
+  requireCatalogReference(readFileSync(options.codexConfigPath, "utf8"), options);
   const service = await options.run(options.opencodexExecutable, ["service"]);
   if (service.status !== 0) {
     throw new CodexRouteControllerError("OpenCodex 用户服务启动失败", "OPENCODEX_SERVICE_FAILED");
@@ -240,10 +285,11 @@ async function enableRoute(options) {
   const modelIds = await fetchModels(options, endpoint);
 
   const original = readFileSync(options.codexConfigPath, "utf8");
+  requireCatalogReference(original, options);
   const existingState = readState(options);
   const current = inspectLocalRoute(original);
   const previousProvider = existingState?.previousProvider ?? current.activeProvider;
-  const transformed = applyLocalRoute(original, { previousProvider });
+  const transformed = applyLocalRoute(original, { previousProvider, baseUrl });
   let backupPath = existingState?.lastBackupPath ?? null;
   if (transformed.changed) {
     backupPath = backupConfig(options);
@@ -259,17 +305,26 @@ async function enableRoute(options) {
     );
   }
 
-  writeState(options, {
-    schemaVersion: 1,
-    previousProvider: previousProvider ?? null,
-    enabledAt: options.now().toISOString(),
-    codexConfigPath: options.codexConfigPath,
-    lastBackupPath: backupPath,
-  });
+  try {
+    writeState(options, {
+      schemaVersion: 1,
+      previousProvider: previousProvider ?? null,
+      enabledAt: options.now().toISOString(),
+      codexConfigPath: options.codexConfigPath,
+      lastBackupPath: backupPath,
+    });
+  } catch (error) {
+    if (transformed.changed) atomicWrite(options.codexConfigPath, original);
+    throw new CodexRouteControllerError(
+      "路由状态写入失败，已恢复原 Codex 配置",
+      "ROUTE_STATE_WRITE_FAILED",
+      { cause: error },
+    );
+  }
   return {
     ok: true,
     activeProvider: ROUTE_PROVIDER,
-    baseUrl: ROUTE_BASE_URL,
+    baseUrl,
     openAiAuthRequired: false,
     modelFamilies: classifyModelFamilies(modelIds),
     modelCount: modelIds.length,
@@ -282,8 +337,14 @@ async function reconcileRoute(options) {
   if (!state) {
     throw new CodexRouteControllerError("本地路由尚未启用", "ROUTE_NOT_ENABLED");
   }
+  await requireValidCodexConfig(options);
+  const endpoint = opencodexEndpoint(options);
+  const baseUrl = providerBaseUrl(endpoint);
   const original = readFileSync(options.codexConfigPath, "utf8");
-  const transformed = applyLocalRoute(original, { previousProvider: state.previousProvider });
+  const transformed = applyLocalRoute(original, {
+    previousProvider: state.previousProvider,
+    baseUrl,
+  });
   if (!transformed.changed) {
     return { ok: true, changed: false, activeProvider: ROUTE_PROVIDER, backupPath: null };
   }
@@ -297,28 +358,42 @@ function routeStatus(options) {
   if (!existsSync(options.codexConfigPath)) {
     return { ok: false, enabled: false, issue: "CODEX_CONFIG_MISSING" };
   }
+  const endpoint = opencodexEndpoint(options);
+  const baseUrl = providerBaseUrl(endpoint);
   const content = readFileSync(options.codexConfigPath, "utf8");
   const route = inspectLocalRoute(content);
+  const configuredCatalogPath = rootTomlString(content, "model_catalog_json");
+  const catalogConfigured = configuredCatalogPath === options.catalogPath;
   return {
     ok: route.activeProvider === ROUTE_PROVIDER
       && route.managedBlock
-      && route.baseUrl === ROUTE_BASE_URL
-      && route.requiresOpenaiAuth === false,
+      && route.baseUrl === baseUrl
+      && route.requiresOpenaiAuth === false
+      && catalogConfigured,
     enabled: existsSync(options.routeStatePath),
     activeProvider: route.activeProvider,
     baseUrl: route.baseUrl,
     openAiAuthRequired: route.requiresOpenaiAuth,
     fallbackPreserved: content.includes("[model_providers.codex_local_access]"),
     catalogPresent: existsSync(options.catalogPath),
+    catalogConfigured,
+    codexAutostartShimRequired: false,
   };
 }
 
 async function verifyRoute(options) {
   const status = routeStatus(options);
+  if (!status.catalogConfigured) {
+    throw new CodexRouteControllerError(
+      "Codex 未引用 OpenCodex 模型目录",
+      "ROUTE_CATALOG_NOT_CONFIGURED",
+    );
+  }
   if (!status.ok) {
     throw new CodexRouteControllerError("Codex 本地路由配置不完整", "ROUTE_VERIFY_CONFIG_FAILED");
   }
   const endpoint = opencodexEndpoint(options);
+  const baseUrl = providerBaseUrl(endpoint);
   await waitForHealth(options, endpoint);
   const modelIds = await fetchModels(options, endpoint);
   if (!existsSync(options.catalogPath)) {
@@ -331,7 +406,7 @@ async function verifyRoute(options) {
   return {
     ok: true,
     activeProvider: ROUTE_PROVIDER,
-    baseUrl: ROUTE_BASE_URL,
+    baseUrl,
     openAiAuthRequired: false,
     fallbackPreserved: status.fallbackPreserved,
     catalogPresent: true,
@@ -345,6 +420,7 @@ async function disableRoute(options) {
   if (!existsSync(options.codexConfigPath)) {
     throw new CodexRouteControllerError("未找到 Codex config.toml", "CODEX_CONFIG_MISSING");
   }
+  await requireValidCodexConfig(options);
   const state = readState(options);
   const original = readFileSync(options.codexConfigPath, "utf8");
   const transformed = disableLocalRoute(original, {

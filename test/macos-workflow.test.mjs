@@ -95,6 +95,7 @@ test("successful file import restarts OpenCodex before route reconciliation", ()
     [options.cliPath, "--verify"],
     ["health", "--json"],
     ["restart"],
+    ["health", "--json"],
     [options.cliPath, "route", "reconcile"],
     [options.cliPath, "route", "verify"],
   ]);
@@ -182,6 +183,33 @@ test("restart failure preserves verified import but skips route verification", (
   const result = runMacImportWorkflow(options);
 
   assert.equal(result.verified, true);
+  assert.equal(result.restart, "failed");
+  assert.equal(result.route, "skipped");
+  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
+});
+
+test("an unhealthy proxy after restart never reaches route reconciliation", () => {
+  const { options, calls } = fixture({ overrides: {
+    healthAttempts: 2,
+    healthIntervalMs: 0,
+    sleep: () => {},
+  } });
+  const originalRun = options.run;
+  let healthCalls = 0;
+  options.run = (command, args) => {
+    if (command === options.opencodexPath && args[0] === "health") {
+      healthCalls += 1;
+      calls.push({ command, args });
+      return healthCalls === 1
+        ? { status: 0, stdout: JSON.stringify({ ok: true }), stderr: "" }
+        : { status: 1, stdout: JSON.stringify({ ok: false }), stderr: "" };
+    }
+    return originalRun(command, args);
+  };
+
+  const result = runMacImportWorkflow(options);
+
+  assert.equal(healthCalls, 3);
   assert.equal(result.restart, "failed");
   assert.equal(result.route, "skipped");
   assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);

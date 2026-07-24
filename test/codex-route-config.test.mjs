@@ -37,6 +37,16 @@ test("reconcile is byte-idempotent", () => {
   assert.equal(second.changed, false);
 });
 
+test("uses the configured loopback OpenCodex endpoint", () => {
+  const result = applyLocalRoute(fallback, {
+    previousProvider: null,
+    baseUrl: "http://localhost:10444/v1",
+  });
+
+  assert.match(result.content, /^base_url = "http:\/\/localhost:10444\/v1"$/m);
+  assert.equal(inspectLocalRoute(result.content).baseUrl, "http://localhost:10444/v1");
+});
+
 test("rejects an unmarked conflicting provider table", () => {
   const input = `[model_providers.opencodex_local]
 base_url = "http://example.invalid/v1"

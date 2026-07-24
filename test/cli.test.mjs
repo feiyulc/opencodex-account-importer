@@ -29,7 +29,10 @@ base_url = "http://192.0.2.10:8080/v1"
 wire_api = "responses"
 requires_openai_auth = true
 `;
-  writeFileSync(codexConfigPath, applyLocalRoute(fallback, { previousProvider: "codex_local_access" }).content);
+  writeFileSync(codexConfigPath, applyLocalRoute(
+    `model_catalog_json = "${catalogPath}"\n\n${fallback}`,
+    { previousProvider: "codex_local_access" },
+  ).content);
   writeFileSync(routeStatePath, JSON.stringify({ schemaVersion: 1, previousProvider: "codex_local_access" }));
   writeFileSync(catalogPath, JSON.stringify({ models: [{ slug: "gpt-placeholder" }] }));
   writeFileSync(opencodexConfigPath, JSON.stringify({ hostname: "127.0.0.1", port: 10100 }));
@@ -76,6 +79,7 @@ test("route status is isolated from account import arguments", () => {
   assert.equal(report.command, "status");
   assert.equal(report.activeProvider, "opencodex_local");
   assert.equal(report.fallbackPreserved, true);
+  assert.equal(report.catalogConfigured, true);
 });
 
 test("route command rejects import flags", () => {

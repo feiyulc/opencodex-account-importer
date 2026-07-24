@@ -11,6 +11,9 @@ All notable changes to this project will be documented in this file.
 - Add a loopback-only Codex local provider that uses OpenCodex without GPT/OpenAI login.
 - Add OpenCodex service health checks, config backups, rollback, route verification, and a macOS route-reconciler LaunchAgent.
 - Preserve existing providers such as `codex_local_access` as inactive fallbacks.
+- Follow configured loopback ports, validate catalog references and Codex config health during every route mutation, and keep route-state writes transactional.
+- Persist hashed Team/K12 identity aliases so email changes cannot duplicate or overwrite users; reject workspace claim conflicts and credential-kind mismatches.
+- Harden macOS app replacement and LaunchAgent removal rollback paths; publish the supporting documentation in the package tarball.
 
 ## 0.2.0 - 2026-07-23
 

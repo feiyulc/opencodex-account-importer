@@ -23,6 +23,15 @@ function run(command, args, options = {}) {
 
 try {
   const pack = JSON.parse(run("npm", ["pack", "--ignore-scripts", "--pack-destination", work, "--json"]));
+  const packedFiles = new Set(pack[0].files.map((entry) => entry.path));
+  for (const required of [
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
+    "docs/FORMATS.md",
+  ]) {
+    if (!packedFiles.has(required)) throw new Error(`Published package is missing ${required}`);
+  }
   const tarball = join(work, pack[0].filename);
   const prefix = join(work, "prefix");
   run("npm", ["install", "--ignore-scripts", "--prefix", prefix, tarball]);
@@ -34,6 +43,22 @@ try {
   run(process.execPath, [cli, "--help"]);
   run(process.execPath, [installer, "--help"]);
   run(process.execPath, [macosRunner, "--help"]);
+
+  const importHome = join(work, "import-home");
+  const importFile = join(work, "account.json");
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  const accessToken = `${encode({ alg: "none" })}.${encode({ exp: 2000000000 })}.signature`;
+  await writeFile(importFile, JSON.stringify({
+    type: "codex",
+    account_id: "workspace-package-smoke",
+    email: "package-smoke@example.invalid",
+    access_token: accessToken,
+    refresh_token: "refresh-placeholder",
+  }));
+  const importEnv = { ...process.env, OPENCODEX_HOME: importHome };
+  run(process.execPath, [cli, "--file", importFile, "--dry-run"], { env: importEnv });
+  run(process.execPath, [cli, "--file", importFile], { env: importEnv });
+  run(process.execPath, [cli, "--verify"], { env: importEnv });
 
   const codexDir = join(work, "codex");
   const importerDir = join(work, "importer");

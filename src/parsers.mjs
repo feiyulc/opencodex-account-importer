@@ -67,6 +67,25 @@ function resolveUserId(explicit, accessToken, idToken) {
   return declared || values[0] || undefined;
 }
 
+function resolveAccountId(explicitValues, accessToken, idToken, formatLabel) {
+  const declared = explicitValues.map(text).filter(Boolean);
+  if (new Set(declared).size > 1) {
+    throw new ImportFormatError(
+      `${formatLabel} 的账号 ID 字段不一致`,
+      "IDENTITY_MISMATCH",
+    );
+  }
+  const tokenIds = tokenAccountIds(accessToken, idToken);
+  const accountId = declared[0] || tokenIds[0] || "";
+  if (accountId && tokenIds.some((tokenId) => tokenId !== accountId)) {
+    throw new ImportFormatError(
+      `${formatLabel} 的账号 ID 与令牌 claim 不一致`,
+      "TOKEN_IDENTITY_MISMATCH",
+    );
+  }
+  return accountId;
+}
+
 function planFrom(row) {
   const plan = text(row.chatgpt_plan_type) || text(row.plan_type);
   return plan || undefined;
@@ -204,7 +223,12 @@ function parseSub2ApiRow(row, source) {
     const accessToken = nonEmpty(credentials.access_token, "credentials.access_token");
     const refreshToken = nonEmpty(credentials.refresh_token, "credentials.refresh_token");
     const idToken = text(credentials.id_token);
-    const accountId = text(credentials.chatgpt_account_id) || text(credentials.account_id) || tokenAccountIds(accessToken, idToken)[0] || "";
+    const accountId = resolveAccountId(
+      [credentials.chatgpt_account_id, credentials.account_id],
+      accessToken,
+      idToken,
+      "Sub2API OpenAI OAuth",
+    );
     if (!accountId) throw new ImportFormatError("Sub2API OpenAI OAuth 缺少账号 ID", "MISSING_ACCOUNT_ID");
     const meta = jwtMetadata(accessToken);
     const email = text(credentials.email) || text(row.email) || meta.email || jwtMetadata(idToken).email;
@@ -291,7 +315,10 @@ export function detectAndParse(value, source = "unknown") {
     return parseAntigravityTools(value, source);
   }
   if (value && typeof value === "object" && (value.credentials || value.platform || value.name)) return parseSub2ApiExport(value, source);
-  throw new ImportFormatError("无法识别输入格式；支持 CPA Codex、Sub2API、Antigravity Tools", "UNKNOWN_FORMAT");
+  throw new ImportFormatError(
+    "无法识别输入格式；支持 CPA Codex、Cockpit Tools、Sub2API、Antigravity Tools",
+    "UNKNOWN_FORMAT",
+  );
 }
 
 export function redactAccount(account) {

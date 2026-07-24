@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -98,6 +98,54 @@ test("status and removal address only the importer label and plist", () => {
     ["bootout", "gui/501", installed.plistPath],
   ]);
   assert.equal(existsSync(installed.plistPath), false);
+});
+
+test("removal preserves the plist when a still-loaded agent cannot be unloaded", () => {
+  const { home, run } = fixture();
+  const installed = installRouteAgent({
+    platform: "darwin",
+    home,
+    uid: 501,
+    nodePath: "/opt/example/node",
+    cliPath: "/opt/example/ocx-import.mjs",
+    codexConfigPath: join(home, ".codex", "config.toml"),
+    run,
+  });
+  const failingRun = (_command, args) => ({
+    status: args[0] === "print" ? 0 : 1,
+    stdout: "",
+    stderr: "",
+  });
+
+  assert.throws(
+    () => removeRouteAgent({ platform: "darwin", home, uid: 501, run: failingRun }),
+    { code: "ROUTE_AGENT_BOOTOUT_FAILED" },
+  );
+  assert.equal(existsSync(installed.plistPath), true);
+});
+
+test("removal bootstraps unload even when the plist was deleted", () => {
+  const { home, run } = fixture();
+  const installed = installRouteAgent({
+    platform: "darwin",
+    home,
+    uid: 501,
+    nodePath: "/opt/example/node",
+    cliPath: "/opt/example/ocx-import.mjs",
+    codexConfigPath: join(home, ".codex", "config.toml"),
+    run,
+  });
+  unlinkSync(installed.plistPath);
+  const failingRun = (_command, args) => ({
+    status: args[0] === "print" ? 0 : 1,
+    stdout: "",
+    stderr: "",
+  });
+
+  assert.throws(
+    () => removeRouteAgent({ platform: "darwin", home, uid: 501, run: failingRun }),
+    { code: "ROUTE_AGENT_BOOTOUT_FAILED" },
+  );
 });
 
 test("LaunchAgent operations reject non-macOS platforms", () => {

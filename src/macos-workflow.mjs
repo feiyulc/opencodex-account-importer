@@ -37,6 +37,28 @@ function runJson(run, command, args, code, message) {
   return parseJson(result.stdout, code, message);
 }
 
+function defaultSleep(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+function proxyHealthy(options) {
+  const result = options.run(options.opencodexPath, ["health", "--json"]);
+  if (result.status !== 0) return false;
+  try {
+    return JSON.parse(result.stdout)?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+function waitForProxyHealth(options) {
+  for (let attempt = 0; attempt < options.healthAttempts; attempt += 1) {
+    if (proxyHealthy(options)) return true;
+    if (attempt + 1 < options.healthAttempts) options.sleep(options.healthIntervalMs);
+  }
+  return false;
+}
+
 function inputMode(inputPath) {
   if (!existsSync(inputPath)) {
     throw new SafeWorkflowError("选择的文件或文件夹不存在", "INPUT_MISSING");
@@ -57,17 +79,11 @@ function sourceFormats(report) {
 
 function tryProxyReload(options, result) {
   if (!options.opencodexPath) return { ...result, restart: "unavailable", route: "skipped" };
-  const healthResult = options.run(options.opencodexPath, ["health", "--json"]);
-  let health;
-  try {
-    health = healthResult.status === 0 ? JSON.parse(healthResult.stdout) : null;
-  } catch {
-    health = null;
-  }
-  if (!health?.ok) return { ...result, restart: "not-running", route: "skipped" };
+  if (!proxyHealthy(options)) return { ...result, restart: "not-running", route: "skipped" };
 
   const restart = options.run(options.opencodexPath, ["restart"]);
   if (restart.status !== 0) return { ...result, restart: "failed", route: "skipped" };
+  if (!waitForProxyHealth(options)) return { ...result, restart: "failed", route: "skipped" };
   if (!options.routeEnabled) return { ...result, restart: "restarted", route: "disabled" };
 
   try {
@@ -100,6 +116,9 @@ export function runMacImportWorkflow(rawOptions) {
   const options = {
     run: defaultRun,
     routeEnabled: false,
+    healthAttempts: 20,
+    healthIntervalMs: 250,
+    sleep: defaultSleep,
     ...rawOptions,
   };
   if (!options.inputPath || !options.cliPath || !options.nodePath) {

@@ -46,7 +46,11 @@
     "bin/ocx-import-install-macos.mjs",
     "src/",
     "assets/",
+    "docs/FORMATS.md",
     "README.md",
+    "CHANGELOG.md",
+    "CONTRIBUTING.md",
+    "SECURITY.md",
     "LICENSE"
   ]
 }

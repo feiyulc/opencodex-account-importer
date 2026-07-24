@@ -62,38 +62,122 @@ const OAUTH_PROVIDER_DEFAULTS = {
   },
 };
 
-function findCodexId(config, account) {
+function readIdentityAliases(path) {
+  const value = readJson(path, { schemaVersion: 1, codexAccounts: {} });
+  if (
+    value?.schemaVersion !== 1
+    || !value.codexAccounts
+    || typeof value.codexAccounts !== "object"
+    || Array.isArray(value.codexAccounts)
+  ) {
+    throw new OpenCodexTargetError(
+      "导入器身份别名文件格式无效",
+      "CODEX_ACCOUNT_ALIASES_INVALID",
+    );
+  }
+  if (Object.entries(value.codexAccounts).some(([identityId, recordId]) => (
+    !/^import-openai-codex-oauth-[a-f0-9]{12}$/.test(identityId)
+    || typeof recordId !== "string"
+    || !recordId
+  ))) {
+    throw new OpenCodexTargetError(
+      "导入器身份别名文件包含无效记录",
+      "CODEX_ACCOUNT_ALIASES_INVALID",
+    );
+  }
+  return {
+    schemaVersion: 1,
+    codexAccounts: { ...value.codexAccounts },
+  };
+}
+
+function rememberCodexAlias(aliases, account, id) {
+  if (!account.userId) return;
+  const identityId = deterministicImporterId(account);
+  const claimedByAnotherIdentity = Object.entries(aliases.codexAccounts)
+    .some(([otherIdentityId, recordId]) => otherIdentityId !== identityId && recordId === id);
+  if (claimedByAnotherIdentity) {
+    throw new OpenCodexTargetError(
+      "同一个旧 OpenCodex 记录已绑定到另一个 Team/K12 用户",
+      "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY",
+    );
+  }
+  aliases.codexAccounts[identityId] = id;
+}
+
+function assertCompatibleCodexKind(store, id, account) {
+  const credential = store[id]?.credential;
+  const storedKind = credential?.authMode === "agentIdentity"
+    ? "codex-agent-identity"
+    : credential && (Object.hasOwn(credential, "accessToken") || Object.hasOwn(credential, "refreshToken"))
+      ? "codex-oauth"
+      : null;
+  if (storedKind && storedKind !== account.kind) {
+    throw new OpenCodexTargetError(
+      "旧 OpenCodex 记录的凭证类型与待导入账号不一致",
+      "CODEX_ACCOUNT_KIND_MISMATCH",
+    );
+  }
+}
+
+function findCodexId(config, store, aliases, account) {
   const rows = Array.isArray(config.codexAccounts) ? config.codexAccounts : [];
   const deterministicId = deterministicImporterId(account);
-  if (rows.some((row) => row?.id === deterministicId)) return deterministicId;
+  if (rows.some((row) => row?.id === deterministicId)) {
+    assertCompatibleCodexKind(store, deterministicId, account);
+    return deterministicId;
+  }
+
+  const aliasedId = aliases.codexAccounts[deterministicId];
+  if (aliasedId !== undefined) {
+    if (typeof aliasedId === "string" && rows.some((row) => row?.id === aliasedId)) {
+      assertCompatibleCodexKind(store, aliasedId, account);
+      return aliasedId;
+    }
+    throw new OpenCodexTargetError(
+      "导入器身份别名指向不存在的 OpenCodex 记录",
+      "CODEX_ACCOUNT_ALIAS_INVALID",
+    );
+  }
 
   if (account.provider === "openai" && account.kind === "codex-oauth") {
     const emailFallbackId = deterministicImporterId({ ...account, userId: undefined });
-    if (account.userId && rows.some((row) => row?.id === emailFallbackId)) return emailFallbackId;
+    if (account.userId && rows.some((row) => row?.id === emailFallbackId)) {
+      assertCompatibleCodexKind(store, emailFallbackId, account);
+      rememberCodexAlias(aliases, account, emailFallbackId);
+      return emailFallbackId;
+    }
 
     const email = normalizeEmail(account.email);
     const matches = rows.filter((row) => row
       && !row.isMain
       && row.chatgptAccountId === account.accountId
       && normalizeEmail(row.email) === email);
-    const newIdentityRows = matches.filter((row) => (
-      typeof row.id === "string"
+    const workspaceIdentityRows = rows.filter((row) => (
+      row
+      && typeof row.id === "string"
       && /^import-openai-codex-oauth-[a-f0-9]{12}$/.test(row.id)
+      && row.chatgptAccountId === account.accountId
     ));
-    if (!account.userId && newIdentityRows.length > 0) {
+    if (!account.userId && workspaceIdentityRows.length > 0) {
       throw new OpenCodexTargetError(
         "缺少 ChatGPT user ID，无法确定要更新的 Team/K12 用户",
         "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY",
       );
     }
-    const legacyMatches = matches.filter((row) => !newIdentityRows.includes(row));
+    const legacyMatches = matches.filter((row) => !workspaceIdentityRows.includes(row));
     if (legacyMatches.length > 1) {
       throw new OpenCodexTargetError(
         "发现多个相同 workspace/email 的旧账号记录，拒绝猜测",
         "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY",
       );
     }
-    return legacyMatches[0]?.id;
+    const legacyId = legacyMatches[0]?.id;
+    if (legacyId) {
+      assertCompatibleCodexKind(store, legacyId, account);
+      rememberCodexAlias(aliases, account, legacyId);
+    }
+    return legacyId;
   }
 
   const identity = accountKey(account);
@@ -107,11 +191,12 @@ function findCodexId(config, account) {
       "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY",
     );
   }
+  if (matches.length === 1) assertCompatibleCodexKind(store, matches[0].id, account);
   return matches[0]?.id;
 }
 
-function uniqueId(config, account) {
-  const existing = findCodexId(config, account);
+function uniqueId(config, store, aliases, account) {
+  const existing = findCodexId(config, store, aliases, account);
   if (existing) return existing;
   const rows = Array.isArray(config.codexAccounts) ? config.codexAccounts : [];
   const id = deterministicImporterId(account);
@@ -167,9 +252,9 @@ function addOAuthAccount(auth, account, activate) {
   auth[provider] = current;
 }
 
-function addCodexAccount(config, store, account, activate) {
+function addCodexAccount(config, store, aliases, account, activate) {
   config.codexAccounts = Array.isArray(config.codexAccounts) ? config.codexAccounts.map((row) => ({ ...row })) : [];
-  const id = uniqueId(config, account);
+  const id = uniqueId(config, store, aliases, account);
   const rowIndex = config.codexAccounts.findIndex((row) => row.id === id);
   const previous = rowIndex >= 0 ? config.codexAccounts[rowIndex] : undefined;
   const row = {
@@ -220,14 +305,19 @@ export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryR
   const configPath = join(root, "config.json");
   const authPath = join(root, "auth.json");
   const storePath = join(root, "codex-accounts.json");
+  const aliasesPath = join(root, "ocx-import-identities.json");
   const config = ensureObject(readJson(configPath));
   const auth = ensureObject(readJson(authPath));
   const store = ensureObject(readJson(storePath));
+  const aliases = accounts.some((account) => account.provider === "openai")
+    ? readIdentityAliases(aliasesPath)
+    : { schemaVersion: 1, codexAccounts: {} };
+  const aliasesBefore = JSON.stringify(aliases);
   const touched = new Set();
   const result = { imported: [], skipped: [], backupPath: null };
   for (const account of accounts) {
     if (account.provider === "openai") {
-      addCodexAccount(config, store, account, activate);
+      addCodexAccount(config, store, aliases, account, activate);
       touched.add("config.json");
       touched.add("codex-accounts.json");
     } else if (account.provider === "google-antigravity" || account.provider === "xai") {
@@ -261,6 +351,7 @@ export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryR
     config.defaultProvider = config.defaultProvider || "openai";
     touched.add("config.json");
   }
+  if (JSON.stringify(aliases) !== aliasesBefore) touched.add("ocx-import-identities.json");
   if (dryRun || touched.size === 0) return { ...result, touched: [...touched] };
   result.backupPath = backupFiles(root, [...touched]);
   mkdirSync(root, { recursive: true, mode: 0o700 });
@@ -269,6 +360,7 @@ export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryR
     if (touched.has("config.json")) atomicWriteJson(configPath, config);
     if (touched.has("codex-accounts.json")) atomicWriteJson(storePath, store);
     if (touched.has("auth.json")) atomicWriteJson(authPath, auth);
+    if (touched.has("ocx-import-identities.json")) atomicWriteJson(aliasesPath, aliases);
   } catch (error) {
     // Restore the pre-import snapshot if a later file write fails.
     for (const name of touched) {
@@ -290,6 +382,8 @@ export function verifyOpenCodex(root) {
   const config = readJson(join(root, "config.json"));
   const auth = readJson(join(root, "auth.json"));
   const store = readJson(join(root, "codex-accounts.json"));
+  const aliasesPath = join(root, "ocx-import-identities.json");
+  const aliases = existsSync(aliasesPath) ? readIdentityAliases(aliasesPath) : null;
   const accounts = Array.isArray(config.codexAccounts) ? config.codexAccounts : [];
   const issues = [];
   const accountIds = new Set();
@@ -306,6 +400,18 @@ export function verifyOpenCodex(root) {
     }
     if (typeof row.chatgptAccountId !== "string" || !row.chatgptAccountId) issues.push(`${row.id}: 缺少 chatgptAccountId`);
     if (credential?.chatgptAccountId && row.chatgptAccountId && credential.chatgptAccountId !== row.chatgptAccountId) issues.push(`${row.id}: config 与 credential 的 chatgptAccountId 不一致`);
+  }
+  if (aliases) {
+    for (const [identityId, recordId] of Object.entries(aliases.codexAccounts)) {
+      if (
+        !/^import-openai-codex-oauth-[a-f0-9]{12}$/.test(identityId)
+        || typeof recordId !== "string"
+        || !accounts.some((row) => row?.id === recordId)
+      ) {
+        issues.push("导入器身份别名格式无效或指向不存在的记录");
+        break;
+      }
+    }
   }
   if (accounts.some((row) => row && !row.isMain) && !config.providers?.openai) issues.push("OpenAI Codex pool 存在，但缺少 providers.openai");
   for (const provider of ["xai", "google-antigravity"]) {

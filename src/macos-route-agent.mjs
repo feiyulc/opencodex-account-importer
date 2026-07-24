@@ -126,8 +126,23 @@ export function routeAgentStatus(rawOptions = {}) {
 export function removeRouteAgent(rawOptions = {}) {
   const options = resolvedOptions(rawOptions);
   assertMacos(options.platform);
+  const bootout = options.run(
+    options.launchctlPath,
+    ["bootout", `gui/${options.uid}`, options.plistPath],
+  );
+  if (bootout.status !== 0) {
+    const loaded = options.run(
+      options.launchctlPath,
+      ["print", `gui/${options.uid}/${ROUTE_AGENT_LABEL}`],
+    );
+    if (loaded.status === 0) {
+      throw new MacosRouteAgentError(
+        "路由自动修复 LaunchAgent 卸载失败",
+        "ROUTE_AGENT_BOOTOUT_FAILED",
+      );
+    }
+  }
   if (existsSync(options.plistPath)) {
-    options.run(options.launchctlPath, ["bootout", `gui/${options.uid}`, options.plistPath]);
     unlinkSync(options.plistPath);
   }
   return { active: false, plistPath: options.plistPath };

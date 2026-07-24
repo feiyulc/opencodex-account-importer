@@ -149,8 +149,55 @@ test("enable refuses non-loopback OpenCodex binding", async () => {
   assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
 });
 
+test("service start failure leaves Codex config untouched", async () => {
+  const options = fixtureOptions();
+  const originalRun = options.run;
+  const before = readFileSync(options.codexConfigPath, "utf8");
+  options.run = async (command, args) => (
+    command === "opencodex"
+      ? { status: 1, stdout: "", stderr: "service failed" }
+      : originalRun(command, args)
+  );
+
+  await assert.rejects(
+    () => createRouteController(options).enable(),
+    { code: "OPENCODEX_SERVICE_FAILED" },
+  );
+  assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
+});
+
+test("enable routes Codex to the configured loopback port", async () => {
+  const requested = [];
+  const options = fixtureOptions();
+  writeFileSync(options.opencodexConfigPath, JSON.stringify({ hostname: "localhost", port: 10444 }));
+  options.requestJson = async (url) => {
+    requested.push(url);
+    return url.endsWith("/healthz")
+      ? { status: "ok" }
+      : { data: [{ id: "gpt-placeholder" }] };
+  };
+
+  const result = await createRouteController(options).enable();
+
+  assert.equal(result.baseUrl, "http://localhost:10444/v1");
+  assert.deepEqual(requested, [
+    "http://localhost:10444/healthz",
+    "http://localhost:10444/v1/models",
+  ]);
+  assert.match(
+    readFileSync(options.codexConfigPath, "utf8"),
+    /^base_url = "http:\/\/localhost:10444\/v1"$/m,
+  );
+});
+
 test("unhealthy service leaves Codex selector unchanged", async () => {
-  const options = fixtureOptions({ requestJson: async () => { throw new Error("offline"); } });
+  let attempts = 0;
+  const options = fixtureOptions({
+    requestJson: async () => {
+      attempts += 1;
+      throw new Error("offline");
+    },
+  });
   const before = readFileSync(options.codexConfigPath, "utf8");
 
   await assert.rejects(
@@ -158,6 +205,31 @@ test("unhealthy service leaves Codex selector unchanged", async () => {
     { code: "OPENCODEX_UNHEALTHY" },
   );
   assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
+  assert.equal(existsSync(options.routeStatePath), false);
+  assert.equal(attempts, 2);
+});
+
+test("empty model catalog leaves Codex selector unchanged", async () => {
+  const options = fixtureOptions({ models: [] });
+  const before = readFileSync(options.codexConfigPath, "utf8");
+
+  await assert.rejects(
+    () => createRouteController(options).enable(),
+    { code: "OPENCODEX_MODELS_EMPTY" },
+  );
+  assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
+});
+
+test("enable refuses a catalog that Codex config does not reference", async () => {
+  const options = fixtureOptions();
+  const content = readFileSync(options.codexConfigPath, "utf8")
+    .replace(/^model_catalog_json\s*=.*\n/m, "");
+  writeFileSync(options.codexConfigPath, content);
+
+  await assert.rejects(
+    () => createRouteController(options).enable(),
+    { code: "ROUTE_CATALOG_NOT_CONFIGURED" },
+  );
   assert.equal(existsSync(options.routeStatePath), false);
 });
 
@@ -187,13 +259,78 @@ test("failed post-write Codex validation restores the backup", async () => {
   assert.equal(existsSync(options.routeStatePath), false);
 });
 
+test("failed route-state write restores the original Codex config", async () => {
+  const options = fixtureOptions();
+  const before = readFileSync(options.codexConfigPath, "utf8");
+  let doctorCalls = 0;
+  options.run = async (command, args) => {
+    if (command === "codex" && args.includes("doctor")) {
+      doctorCalls += 1;
+      if (doctorCalls === 2) mkdirSync(options.routeStatePath);
+      return {
+        status: 0,
+        stdout: doctorCalls === 1
+          ? doctorReport({ provider: "codex_local_access", authRequired: true })
+          : doctorReport(),
+        stderr: "",
+      };
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  };
+
+  await assert.rejects(
+    () => createRouteController(options).enable(),
+    { code: "ROUTE_STATE_WRITE_FAILED" },
+  );
+  assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
+});
+
+test("reconcile refuses a Codex config that fails doctor validation", async () => {
+  const options = fixtureOptions();
+  await createRouteController(options).enable();
+  const before = readFileSync(options.codexConfigPath, "utf8");
+  options.run = async () => ({
+    status: 1,
+    stdout: doctorReport({ configOk: false }),
+    stderr: "",
+  });
+  const controller = createRouteController(options);
+
+  await assert.rejects(
+    () => controller.reconcile(),
+    { code: "CODEX_CONFIG_INVALID" },
+  );
+  assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
+});
+
+test("disable refuses a Codex config that fails doctor validation", async () => {
+  const options = fixtureOptions();
+  await createRouteController(options).enable();
+  const before = readFileSync(options.codexConfigPath, "utf8");
+  options.run = async () => ({
+    status: 1,
+    stdout: doctorReport({ configOk: false }),
+    stderr: "",
+  });
+  const controller = createRouteController(options);
+
+  await assert.rejects(
+    () => controller.disable(),
+    { code: "CODEX_CONFIG_INVALID" },
+  );
+  assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
+  assert.equal(existsSync(options.routeStatePath), true);
+});
+
 test("verify classifies GPT, Grok, and Gemini without identities", async () => {
   const options = fixtureOptions();
   const controller = createRouteController(options);
   await controller.enable();
 
+  const status = await controller.status();
   const report = await controller.verify();
 
+  assert.equal(status.codexAutostartShimRequired, false);
   assert.deepEqual(report.modelFamilies, { gpt: true, grok: true, gemini: true });
   assert.deepEqual(report.modelIds, [
     "gpt-placeholder",
@@ -202,6 +339,20 @@ test("verify classifies GPT, Grok, and Gemini without identities", async () => {
   ]);
   assert.equal(report.openAiAuthRequired, false);
   assert.equal(JSON.stringify(report).includes("@"), false);
+});
+
+test("verify rejects a catalog file that Codex config does not reference", async () => {
+  const options = fixtureOptions();
+  const controller = createRouteController(options);
+  await controller.enable();
+  const content = readFileSync(options.codexConfigPath, "utf8")
+    .replace(/^model_catalog_json\s*=.*\n/m, "");
+  writeFileSync(options.codexConfigPath, content);
+
+  await assert.rejects(
+    () => controller.verify(),
+    { code: "ROUTE_CATALOG_NOT_CONFIGURED" },
+  );
 });
 
 test("disable restores saved provider and leaves other files untouched", async () => {

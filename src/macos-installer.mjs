@@ -50,7 +50,10 @@ function defaultRun(command, args) {
   return { status: result.status ?? 1, stdout: result.stdout || "", stderr: result.stderr || "" };
 }
 
-function replacePair({ temporaryRuntime, runtimePath, temporaryApp, appPath }) {
+export function replacePair(
+  { temporaryRuntime, runtimePath, temporaryApp, appPath },
+  { rename = renameSync } = {},
+) {
   const suffix = `.previous-${process.pid}`;
   const runtimeBackup = `${runtimePath}${suffix}`;
   const appBackup = `${appPath}${suffix}`;
@@ -58,16 +61,28 @@ function replacePair({ temporaryRuntime, runtimePath, temporaryApp, appPath }) {
   rmSync(appBackup, { recursive: true, force: true });
   const hadRuntime = existsSync(runtimePath);
   const hadApp = existsSync(appPath);
-  if (hadRuntime) renameSync(runtimePath, runtimeBackup);
-  if (hadApp) renameSync(appPath, appBackup);
+  let runtimeBackedUp = false;
+  let appBackedUp = false;
   try {
-    renameSync(temporaryRuntime, runtimePath);
-    renameSync(temporaryApp, appPath);
+    if (hadRuntime) {
+      rename(runtimePath, runtimeBackup);
+      runtimeBackedUp = true;
+    }
+    if (hadApp) {
+      rename(appPath, appBackup);
+      appBackedUp = true;
+    }
+    rename(temporaryRuntime, runtimePath);
+    rename(temporaryApp, appPath);
   } catch (error) {
-    rmSync(runtimePath, { recursive: true, force: true });
-    rmSync(appPath, { recursive: true, force: true });
-    if (hadRuntime && existsSync(runtimeBackup)) renameSync(runtimeBackup, runtimePath);
-    if (hadApp && existsSync(appBackup)) renameSync(appBackup, appPath);
+    if (runtimeBackedUp) {
+      rmSync(runtimePath, { recursive: true, force: true });
+      if (existsSync(runtimeBackup)) rename(runtimeBackup, runtimePath);
+    }
+    if (appBackedUp) {
+      rmSync(appPath, { recursive: true, force: true });
+      if (existsSync(appBackup)) rename(appBackup, appPath);
+    }
     throw error;
   }
   rmSync(runtimeBackup, { recursive: true, force: true });

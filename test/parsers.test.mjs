@@ -166,6 +166,24 @@ test("OpenAI OAuth without a user claim uses normalized email identity", () => {
   assert.equal(account.email, "one@example.invalid");
 });
 
+test("Sub2API rejects a workspace ID that conflicts with token claims", () => {
+  assert.throws(
+    () => parseSub2ApiExport({ accounts: [{
+      platform: "openai",
+      credentials: {
+        chatgpt_account_id: "workspace-declared",
+        email: "one@example.invalid",
+        access_token: jwt({
+          exp: 2000000000,
+          "https://api.openai.com/auth": { chatgpt_account_id: "workspace-token" },
+        }),
+        refresh_token: "refresh-placeholder",
+      },
+    }] }),
+    { code: "TOKEN_IDENTITY_MISMATCH" },
+  );
+});
+
 test("Sub2API xAI OAuth 缺少身份时拒绝追加不可去重账号", () => {
   assert.throws(() => parseSub2ApiExport({ accounts: [{ platform: "grok", credentials: {
     access_token: "access-placeholder", refresh_token: "refresh-placeholder",
@@ -188,4 +206,15 @@ test("Antigravity array is detected separately", () => {
 
 test("CPA 缺 refresh token 时 fail closed", () => {
   assert.throws(() => parseCpaCodexAuthFile({ type: "codex", account_id: "a", email: "a@example.com", access_token: "access" }), { code: "MISSING_FIELD" });
+});
+
+test("unknown-format guidance lists every supported export source", () => {
+  assert.throws(
+    () => detectAndParse({ unknown: true }),
+    (error) => error.code === "UNKNOWN_FORMAT"
+      && error.message.includes("CPA")
+      && error.message.includes("Cockpit Tools")
+      && error.message.includes("Sub2API")
+      && error.message.includes("Antigravity Tools"),
+  );
 });

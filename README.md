@@ -48,6 +48,7 @@ ocx-import-install-macos
 - OpenCodex 的 GPT、Grok 和 Gemini 模型继续来自动态模型目录。
 - 原有 `codex_local_access` 等 provider 配置完整保留，可手动切回。
 - macOS LaunchAgent 在登录或配置被 OpenCodex 重写后恢复本地路由。
+- 默认端口是 `10100`；如果 OpenCodex 配置了其他回环端口，路由会跟随该端口，非回环地址会被拒绝。
 
 只安装 Finder 应用、不切换 Codex 路由：
 
@@ -130,6 +131,7 @@ ocx-import --file "$HOME\Desktop\account-export.json"
 - 输入 JSON、`config.json`、`auth.json` 和 `codex-accounts.json` 都包含敏感认证信息，不要上传到 Issue、日志、截图或聊天。
 - 正常输出会遮罩凭证和账号身份，但原始导出文件仍需妥善保管。
 - 每次正式写入前，旧配置会备份到 `$OPENCODEX_HOME/backups/ocx-import-*`；未设置变量时位于 `~/.opencodex/backups/ocx-import-*`。
+- Team/K12 从邮箱回退身份升级到 user ID 时，会在 `~/.opencodex/ocx-import-identities.json` 保存仅含哈希键的记录别名；该文件不包含原始身份或 token，也会随导入备份处理。
 - 如果 token 曾经公开暴露，应先在对应服务撤销或重新授权，再导入新凭证。
 - 工具校验字段结构和账号一致性，但不验证 JWT 签名或账号所有权。
 

@@ -25,12 +25,12 @@ function restoreEol(content, eol) {
   return eol === "\r\n" ? content.replaceAll("\n", "\r\n") : content;
 }
 
-function managedBlock() {
+function managedBlock(baseUrl) {
   return [
     ROUTE_BEGIN,
     "[model_providers.opencodex_local]",
     'name = "OpenCodex Local"',
-    `base_url = "${ROUTE_BASE_URL}"`,
+    `base_url = "${baseUrl}"`,
     'wire_api = "responses"',
     "requires_openai_auth = false",
     ROUTE_END,
@@ -105,7 +105,7 @@ function finishLines(lines) {
   return output;
 }
 
-export function applyLocalRoute(content, { previousProvider } = {}) {
+export function applyLocalRoute(content, { previousProvider, baseUrl = ROUTE_BASE_URL } = {}) {
   if (typeof content !== "string") {
     throw new CodexRouteConfigError("Codex 配置必须是文本", "ROUTE_CONFIG_INVALID");
   }
@@ -137,7 +137,7 @@ export function applyLocalRoute(content, { previousProvider } = {}) {
   }
 
   const finished = finishLines(lines);
-  finished.push("", ...managedBlock());
+  finished.push("", ...managedBlock(baseUrl));
   const normalized = `${finished.join("\n")}\n`;
   const next = restoreEol(normalized, eol);
   return {
