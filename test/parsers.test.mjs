@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detectAndParse, parseCpaCodexAuthFile, parseCockpitTools, parseSub2ApiExport } from "../src/parsers.mjs";
+import { detectAndParse, parseCpaCodexAuthFile, parseCockpitTools, parseSub2ApiExport, redactAccount } from "../src/parsers.mjs";
 
 function jwt(payload) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -95,6 +95,75 @@ test("Sub2API envelope 支持 GPT OAuth，不要求 CPA 顶层 type", () => {
   } }] }, "sub2api.json");
   assert.equal(account.sourceFormat, "sub2api-openai-oauth");
   assert.equal(account.accountId, "acct-2");
+});
+
+test("Sub2API OpenAI OAuth reads explicit chatgpt_user_id", () => {
+  const [account] = parseSub2ApiExport({ accounts: [{ platform: "openai", credentials: {
+    access_token: jwt({ exp: 2000000000, chatgpt_account_id: "workspace-shared" }),
+    refresh_token: "refresh-placeholder",
+    chatgpt_account_id: "workspace-shared",
+    chatgpt_user_id: "user-one",
+    email: "one@example.invalid",
+  } }] });
+
+  assert.equal(account.userId, "user-one");
+});
+
+test("conflicting explicit and token user IDs fail closed", () => {
+  assert.throws(() => parseSub2ApiExport({ accounts: [{ platform: "openai", credentials: {
+    access_token: jwt({
+      exp: 2000000000,
+      chatgpt_account_id: "workspace-shared",
+      chatgpt_user_id: "user-two",
+    }),
+    refresh_token: "refresh-placeholder",
+    chatgpt_account_id: "workspace-shared",
+    chatgpt_user_id: "user-one",
+    email: "one@example.invalid",
+  } }] }), { code: "USER_IDENTITY_MISMATCH" });
+});
+
+test("CPA reads top-level chatgpt_user_id", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex",
+    account_id: "workspace-shared",
+    chatgpt_user_id: "user-one",
+    email: "one@example.invalid",
+    access_token: jwt({ exp: 2000000000 }),
+    refresh_token: "refresh-placeholder",
+  });
+
+  assert.equal(account.userId, "user-one");
+});
+
+test("Cockpit reads namespaced token chatgpt_user_id without exposing identity", () => {
+  const [account] = parseCockpitTools([{
+    type: "codex",
+    account_id: "workspace-shared",
+    email: "one@example.invalid",
+    access_token: jwt({ exp: 2000000000 }),
+    id_token: jwt({ "https://api.openai.com/auth": { chatgpt_user_id: "user-one" } }),
+    refresh_token: "refresh-placeholder",
+  }]);
+
+  assert.equal(account.userId, "user-one");
+  const publicResult = JSON.stringify(redactAccount(account));
+  for (const identity of ["user-one", "workspace-shared", "one@example.invalid"]) {
+    assert.equal(publicResult.includes(identity), false);
+  }
+});
+
+test("OpenAI OAuth without a user claim uses normalized email identity", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex",
+    account_id: "workspace-shared",
+    email: "One@Example.Invalid",
+    access_token: jwt({ exp: 2000000000 }),
+    refresh_token: "refresh-placeholder",
+  });
+
+  assert.equal(account.userId, undefined);
+  assert.equal(account.email, "one@example.invalid");
 });
 
 test("Sub2API xAI OAuth 缺少身份时拒绝追加不可去重账号", () => {

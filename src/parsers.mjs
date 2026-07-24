@@ -1,4 +1,6 @@
-import { createHash } from "node:crypto";
+import { normalizeEmail, stableFingerprint } from "./account-identity.mjs";
+
+export { stableFingerprint } from "./account-identity.mjs";
 
 export class ImportFormatError extends Error {
   constructor(message, code = "INVALID_FORMAT") {
@@ -33,7 +35,7 @@ function jwtMetadata(token) {
   const payload = decodeJwtPayload(token);
   const exp = payload?.exp;
   const expiresAt = typeof exp === "number" && Number.isFinite(exp) && exp > 0 ? exp * 1000 : 0;
-  const email = text(payload?.email).toLowerCase() || undefined;
+  const email = normalizeEmail(payload?.email) || undefined;
   return { payload, expiresAt, email };
 }
 
@@ -43,6 +45,26 @@ function tokenAccountIds(accessToken, idToken) {
     text(payload?.chatgpt_account_id),
     text(payload?.["https://api.openai.com/auth"]?.chatgpt_account_id),
   ]).filter(Boolean);
+}
+
+function tokenUserIds(accessToken, idToken) {
+  const payloads = [jwtMetadata(accessToken).payload, jwtMetadata(idToken).payload];
+  return payloads.flatMap((payload) => [
+    text(payload?.chatgpt_user_id),
+    text(payload?.["https://api.openai.com/auth"]?.chatgpt_user_id),
+  ]).filter(Boolean);
+}
+
+function resolveUserId(explicit, accessToken, idToken) {
+  const declared = text(explicit);
+  const values = [declared, ...tokenUserIds(accessToken, idToken)].filter(Boolean);
+  if (new Set(values).size > 1) {
+    throw new ImportFormatError(
+      "导出字段与令牌中的 ChatGPT user ID 不一致",
+      "USER_IDENTITY_MISMATCH",
+    );
+  }
+  return declared || values[0] || undefined;
 }
 
 function planFrom(row) {
@@ -72,7 +94,8 @@ function normalizeCodexRow(row, source, sourceFormat, formatLabel) {
   if (tokenIds.some((tokenId) => tokenId !== accountId)) {
     throw new ImportFormatError(`令牌中的 chatgpt_account_id 与 ${formatLabel} account_id 不一致`, "TOKEN_IDENTITY_MISMATCH");
   }
-  const email = nonEmpty(row.email, "email").toLowerCase();
+  const email = normalizeEmail(nonEmpty(row.email, "email"));
+  const userId = resolveUserId(row.chatgpt_user_id, accessToken, row.id_token);
   let expiresAt = 0;
   let expiresAtSource = "missing";
   if (Object.hasOwn(row, "expired")) {
@@ -93,6 +116,7 @@ function normalizeCodexRow(row, source, sourceFormat, formatLabel) {
     sourceFormat,
     source,
     accountId,
+    userId,
     email,
     plan: planFrom(row),
     accessToken,
@@ -162,7 +186,7 @@ function parseSub2ApiRow(row, source) {
     const meta = jwtMetadata(accessToken);
     const idMeta = jwtMetadata(idToken);
     const accountId = text(credentials.account_id) || text(credentials.sub) || text(idMeta.payload?.sub) || text(meta.payload?.sub);
-    const email = (text(credentials.email) || meta.email || idMeta.email || undefined)?.toLowerCase();
+    const email = normalizeEmail(text(credentials.email) || meta.email || idMeta.email) || undefined;
     if (!accountId && !email) throw new ImportFormatError("Sub2API xAI OAuth 缺少 account ID 和 email", "MISSING_IDENTITY");
     return {
       provider: "xai",
@@ -191,7 +215,8 @@ function parseSub2ApiRow(row, source) {
       sourceFormat: "sub2api-openai-oauth",
       source,
       accountId,
-      email: email.toLowerCase(),
+      email: normalizeEmail(email),
+      userId: resolveUserId(credentials.chatgpt_user_id, accessToken, idToken),
       plan: text(credentials.chatgpt_plan_type) || text(credentials.plan_type) || text(row.plan_type),
       accessToken,
       refreshToken,
@@ -223,7 +248,7 @@ function parseAntigravityRow(row, source) {
   const refreshToken = nonEmpty(token.refresh_token || row.refresh_token, "refresh_token");
   const accessToken = text(token.access_token || row.access_token);
   const meta = jwtMetadata(accessToken);
-  const email = (text(row.email) || text(token.email) || meta.email).toLowerCase();
+  const email = normalizeEmail(text(row.email) || text(token.email) || meta.email);
   if (!email) throw new ImportFormatError("Antigravity 账号缺少 email", "MISSING_EMAIL");
   return {
     provider: "google-antigravity",
@@ -267,10 +292,6 @@ export function detectAndParse(value, source = "unknown") {
   }
   if (value && typeof value === "object" && (value.credentials || value.platform || value.name)) return parseSub2ApiExport(value, source);
   throw new ImportFormatError("无法识别输入格式；支持 CPA Codex、Sub2API、Antigravity Tools", "UNKNOWN_FORMAT");
-}
-
-export function stableFingerprint(account) {
-  return createHash("sha256").update(`${account.provider}\0${account.accountId || ""}\0${account.email || ""}`).digest("hex").slice(0, 16);
 }
 
 export function redactAccount(account) {
