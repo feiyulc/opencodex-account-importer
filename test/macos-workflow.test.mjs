@@ -1,0 +1,252 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  SafeWorkflowError,
+  formatMacResult,
+  runMacImportWorkflow,
+} from "../src/macos-workflow.mjs";
+
+const tempRoots = [];
+test.afterEach(() => {
+  for (const root of tempRoots.splice(0)) rmSync(root, { recursive: true, force: true });
+});
+
+function fixture({ directory = false, overrides = {} } = {}) {
+  const root = mkdtempSync(join(tmpdir(), "ocx-macos-workflow-"));
+  tempRoots.push(root);
+  const inputPath = join(root, directory ? "exports" : "export.json");
+  if (directory) mkdirSync(inputPath);
+  else writeFileSync(inputPath, "{}\n");
+  const calls = [];
+  const cliPath = "/safe/runtime/bin/ocx-import.mjs";
+  const nodePath = "/safe/runtime/node";
+  const opencodexPath = "/safe/runtime/opencodex";
+  const run = (command, args) => {
+    calls.push({ command, args });
+    const joined = args.join(" ");
+    if (joined.includes("--dry-run")) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          imported: Array.from({ length: 5 }, () => ({ sourceFormat: "sub2api-openai-oauth" })),
+        }),
+        stderr: "",
+      };
+    }
+    if (command === nodePath && args[0] === cliPath && args.includes("--verify")) {
+      return { status: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
+    }
+    if (command === nodePath && args[0] === cliPath && args.includes("route")) {
+      if (args.includes("verify")) {
+        return {
+          status: 0,
+          stdout: JSON.stringify({
+            ok: true,
+            modelFamilies: { gpt: true, grok: true, gemini: true },
+          }),
+          stderr: "",
+        };
+      }
+      return { status: 0, stdout: JSON.stringify({ ok: true, changed: true }), stderr: "" };
+    }
+    if (command === nodePath && args[0] === cliPath) {
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          imported: Array.from({ length: 5 }, () => ({ sourceFormat: "sub2api-openai-oauth" })),
+          backupPath: "/safe/backup/location",
+        }),
+        stderr: "",
+      };
+    }
+    if (command === opencodexPath && args[0] === "health") {
+      return { status: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
+    }
+    if (command === opencodexPath && args[0] === "restart") {
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    return { status: 1, stdout: "", stderr: "unexpected command" };
+  };
+  return {
+    options: {
+      inputPath,
+      cliPath,
+      nodePath,
+      opencodexPath,
+      routeEnabled: true,
+      run,
+      ...overrides,
+    },
+    calls,
+  };
+}
+
+test("successful file import restarts OpenCodex before route reconciliation", () => {
+  const { options, calls } = fixture();
+
+  const result = runMacImportWorkflow(options);
+
+  assert.deepEqual(calls.map(({ args }) => args), [
+    [options.cliPath, "--file", options.inputPath, "--dry-run"],
+    [options.cliPath, "--file", options.inputPath],
+    [options.cliPath, "--verify"],
+    ["health", "--json"],
+    ["restart"],
+    ["health", "--json"],
+    [options.cliPath, "route", "reconcile"],
+    [options.cliPath, "route", "verify"],
+  ]);
+  assert.deepEqual(result, {
+    imported: 5,
+    formats: ["sub2api-openai-oauth"],
+    backupPath: "/safe/backup/location",
+    verified: true,
+    restart: "restarted",
+    route: "verified",
+    modelFamilies: { gpt: true, grok: true, gemini: true },
+  });
+});
+
+test("directory input uses --dir without changing ordering", () => {
+  const { options, calls } = fixture({ directory: true });
+
+  runMacImportWorkflow(options);
+
+  assert.deepEqual(calls[0].args.slice(0, 2), [options.cliPath, "--dir"]);
+  assert.deepEqual(calls[1].args.slice(0, 2), [options.cliPath, "--dir"]);
+});
+
+test("dry-run failure stops before any write", () => {
+  const { options, calls } = fixture();
+  options.run = (command, args) => {
+    calls.push({ command, args });
+    return { status: 1, stdout: "", stderr: "sensitive failure" };
+  };
+
+  assert.throws(
+    () => runMacImportWorkflow(options),
+    (error) => error instanceof SafeWorkflowError && error.code === "DRY_RUN_FAILED",
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("OpenCodex verify failure reports the backup without restarting", () => {
+  const { options, calls } = fixture();
+  const originalRun = options.run;
+  options.run = (command, args) => {
+    if (command === options.nodePath && args.includes("--verify")) {
+      calls.push({ command, args });
+      return { status: 1, stdout: JSON.stringify({ ok: false }), stderr: "" };
+    }
+    return originalRun(command, args);
+  };
+
+  assert.throws(
+    () => runMacImportWorkflow(options),
+    (error) => error.code === "VERIFY_FAILED" && error.message.includes("/safe/backup/location"),
+  );
+  assert.equal(calls.some(({ command }) => command === options.opencodexPath), false);
+});
+
+test("stopped proxy does not restart or claim route verification", () => {
+  const { options, calls } = fixture();
+  const originalRun = options.run;
+  options.run = (command, args) => {
+    if (command === options.opencodexPath && args[0] === "health") {
+      calls.push({ command, args });
+      return { status: 1, stdout: JSON.stringify({ ok: false }), stderr: "" };
+    }
+    return originalRun(command, args);
+  };
+
+  const result = runMacImportWorkflow(options);
+
+  assert.equal(result.restart, "not-running");
+  assert.equal(result.route, "skipped");
+  assert.equal(calls.some(({ args }) => args[0] === "restart"), false);
+});
+
+test("restart failure preserves verified import but skips route verification", () => {
+  const { options, calls } = fixture();
+  const originalRun = options.run;
+  options.run = (command, args) => {
+    if (command === options.opencodexPath && args[0] === "restart") {
+      calls.push({ command, args });
+      return { status: 1, stdout: "", stderr: "restart failed" };
+    }
+    return originalRun(command, args);
+  };
+
+  const result = runMacImportWorkflow(options);
+
+  assert.equal(result.verified, true);
+  assert.equal(result.restart, "failed");
+  assert.equal(result.route, "skipped");
+  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
+});
+
+test("an unhealthy proxy after restart never reaches route reconciliation", () => {
+  const { options, calls } = fixture({ overrides: {
+    healthAttempts: 2,
+    healthIntervalMs: 0,
+    sleep: () => {},
+  } });
+  const originalRun = options.run;
+  let healthCalls = 0;
+  options.run = (command, args) => {
+    if (command === options.opencodexPath && args[0] === "health") {
+      healthCalls += 1;
+      calls.push({ command, args });
+      return healthCalls === 1
+        ? { status: 0, stdout: JSON.stringify({ ok: true }), stderr: "" }
+        : { status: 1, stdout: JSON.stringify({ ok: false }), stderr: "" };
+    }
+    return originalRun(command, args);
+  };
+
+  const result = runMacImportWorkflow(options);
+
+  assert.equal(healthCalls, 3);
+  assert.equal(result.restart, "failed");
+  assert.equal(result.route, "skipped");
+  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
+});
+
+test("formatted errors never include input paths or identities", () => {
+  const { options } = fixture();
+  const identity = "identity@example.invalid";
+  options.run = () => ({
+    status: 1,
+    stdout: "",
+    stderr: `${options.inputPath} ${identity} ${"x".repeat(1000)}`,
+  });
+
+  let message = "";
+  try {
+    runMacImportWorkflow(options);
+  } catch (error) {
+    message = error.message;
+  }
+  assert.equal(message.includes(options.inputPath), false);
+  assert.equal(message.includes(identity), false);
+  assert.ok(message.length <= 500);
+});
+
+test("formatMacResult contains only safe summary fields", () => {
+  const summary = formatMacResult({
+    imported: 2,
+    formats: ["cliproxyapi-codex"],
+    backupPath: "/safe/backup",
+    verified: true,
+    restart: "restarted",
+    route: "verified",
+    modelFamilies: { gpt: true, grok: false, gemini: true },
+  });
+
+  assert.match(summary, /导入账号: 2/);
+  assert.match(summary, /路由: 已验证/);
+  assert.doesNotMatch(summary, /token|email/i);
+});

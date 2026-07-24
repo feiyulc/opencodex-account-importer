@@ -1,0 +1,50 @@
+#!/usr/bin/env node
+import { formatMacResult, runMacImportWorkflow } from "../src/macos-workflow.mjs";
+
+function usage() {
+  console.log("用法: ocx-import-macos --input <JSON或文件夹> --cli <ocx-import.mjs> [--opencodex <路径>] [--route]");
+}
+
+function parseArgs(argv) {
+  const options = { routeEnabled: false };
+  for (let index = 0; index < argv.length; index += 1) {
+    const flag = argv[index];
+    if (flag === "--help" || flag === "-h") return { help: true };
+    if (flag === "--route") {
+      options.routeEnabled = true;
+      continue;
+    }
+    if (!["--input", "--cli", "--opencodex"].includes(flag)) {
+      throw new Error(`未知参数: ${flag}`);
+    }
+    const value = argv[index + 1];
+    if (!value || value.startsWith("--")) throw new Error(`${flag} 后必须提供路径`);
+    index += 1;
+    if (flag === "--input") options.inputPath = value;
+    if (flag === "--cli") options.cliPath = value;
+    if (flag === "--opencodex") options.opencodexPath = value;
+  }
+  if (!options.inputPath || !options.cliPath) throw new Error("必须提供 --input 和 --cli");
+  return options;
+}
+
+let options;
+try {
+  options = parseArgs(process.argv.slice(2));
+} catch (error) {
+  console.error(String(error.message || "参数错误").slice(0, 500));
+  process.exit(2);
+}
+
+if (options.help) {
+  usage();
+  process.exit(0);
+}
+
+try {
+  const result = runMacImportWorkflow({ ...options, nodePath: process.execPath });
+  console.log(formatMacResult(result));
+} catch (error) {
+  console.error(String(error.message || "导入未完成").slice(0, 500));
+  process.exit(1);
+}

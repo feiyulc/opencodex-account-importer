@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { detectAndParse, parseCpaCodexAuthFile, parseCockpitTools, parseSub2ApiExport } from "../src/parsers.mjs";
+import { detectAndParse, parseCpaCodexAuthFile, parseCockpitTools, parseSub2ApiExport, redactAccount } from "../src/parsers.mjs";
 
 function jwt(payload) {
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
@@ -97,6 +97,93 @@ test("Sub2API envelope 支持 GPT OAuth，不要求 CPA 顶层 type", () => {
   assert.equal(account.accountId, "acct-2");
 });
 
+test("Sub2API OpenAI OAuth reads explicit chatgpt_user_id", () => {
+  const [account] = parseSub2ApiExport({ accounts: [{ platform: "openai", credentials: {
+    access_token: jwt({ exp: 2000000000, chatgpt_account_id: "workspace-shared" }),
+    refresh_token: "refresh-placeholder",
+    chatgpt_account_id: "workspace-shared",
+    chatgpt_user_id: "user-one",
+    email: "one@example.invalid",
+  } }] });
+
+  assert.equal(account.userId, "user-one");
+});
+
+test("conflicting explicit and token user IDs fail closed", () => {
+  assert.throws(() => parseSub2ApiExport({ accounts: [{ platform: "openai", credentials: {
+    access_token: jwt({
+      exp: 2000000000,
+      chatgpt_account_id: "workspace-shared",
+      chatgpt_user_id: "user-two",
+    }),
+    refresh_token: "refresh-placeholder",
+    chatgpt_account_id: "workspace-shared",
+    chatgpt_user_id: "user-one",
+    email: "one@example.invalid",
+  } }] }), { code: "USER_IDENTITY_MISMATCH" });
+});
+
+test("CPA reads top-level chatgpt_user_id", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex",
+    account_id: "workspace-shared",
+    chatgpt_user_id: "user-one",
+    email: "one@example.invalid",
+    access_token: jwt({ exp: 2000000000 }),
+    refresh_token: "refresh-placeholder",
+  });
+
+  assert.equal(account.userId, "user-one");
+});
+
+test("Cockpit reads namespaced token chatgpt_user_id without exposing identity", () => {
+  const [account] = parseCockpitTools([{
+    type: "codex",
+    account_id: "workspace-shared",
+    email: "one@example.invalid",
+    access_token: jwt({ exp: 2000000000 }),
+    id_token: jwt({ "https://api.openai.com/auth": { chatgpt_user_id: "user-one" } }),
+    refresh_token: "refresh-placeholder",
+  }]);
+
+  assert.equal(account.userId, "user-one");
+  const publicResult = JSON.stringify(redactAccount(account));
+  for (const identity of ["user-one", "workspace-shared", "one@example.invalid"]) {
+    assert.equal(publicResult.includes(identity), false);
+  }
+});
+
+test("OpenAI OAuth without a user claim uses normalized email identity", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex",
+    account_id: "workspace-shared",
+    email: "One@Example.Invalid",
+    access_token: jwt({ exp: 2000000000 }),
+    refresh_token: "refresh-placeholder",
+  });
+
+  assert.equal(account.userId, undefined);
+  assert.equal(account.email, "one@example.invalid");
+});
+
+test("Sub2API rejects a workspace ID that conflicts with token claims", () => {
+  assert.throws(
+    () => parseSub2ApiExport({ accounts: [{
+      platform: "openai",
+      credentials: {
+        chatgpt_account_id: "workspace-declared",
+        email: "one@example.invalid",
+        access_token: jwt({
+          exp: 2000000000,
+          "https://api.openai.com/auth": { chatgpt_account_id: "workspace-token" },
+        }),
+        refresh_token: "refresh-placeholder",
+      },
+    }] }),
+    { code: "TOKEN_IDENTITY_MISMATCH" },
+  );
+});
+
 test("Sub2API xAI OAuth 缺少身份时拒绝追加不可去重账号", () => {
   assert.throws(() => parseSub2ApiExport({ accounts: [{ platform: "grok", credentials: {
     access_token: "access-placeholder", refresh_token: "refresh-placeholder",
@@ -119,4 +206,15 @@ test("Antigravity array is detected separately", () => {
 
 test("CPA 缺 refresh token 时 fail closed", () => {
   assert.throws(() => parseCpaCodexAuthFile({ type: "codex", account_id: "a", email: "a@example.com", access_token: "access" }), { code: "MISSING_FIELD" });
+});
+
+test("unknown-format guidance lists every supported export source", () => {
+  assert.throws(
+    () => detectAndParse({ unknown: true }),
+    (error) => error.code === "UNKNOWN_FORMAT"
+      && error.message.includes("CPA")
+      && error.message.includes("Cockpit Tools")
+      && error.message.includes("Sub2API")
+      && error.message.includes("Antigravity Tools"),
+  );
 });

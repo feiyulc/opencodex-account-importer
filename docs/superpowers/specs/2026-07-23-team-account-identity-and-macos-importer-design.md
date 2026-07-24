@@ -1,6 +1,6 @@
 # Team Account Identity and macOS One-Click Import Design
 
-Status: approved 2026-07-24; implementation plan written
+Status: implemented and verified 2026-07-24
 
 ## Context
 
@@ -63,7 +63,7 @@ Existing-record lookup follows this order:
 4. A user-key deterministic record for a different user is never treated as an email-migration candidate, even if workspace and email match. When an input lacks `userId` and only such records match, the importer fails closed because it cannot determine which user to update.
 5. Workspace-only matching remains available only to credential kinds whose existing identity rules permit it. OpenAI OAuth never uses workspace-only matching because its parser requires email.
 
-The importer does not rename a matched legacy pool record. Later imports continue to find it through the deterministic key or the constrained legacy match. This prevents one Team user from overwriting another while preserving repeat-import updates, including when a later export adds `userId` to an account previously identified by email.
+The importer does not rename a matched legacy pool record. When a user ID is first observed for an email-fallback or legacy record, it writes `ocx-import-identities.json` beside the OpenCodex files. This sidecar contains only hashed deterministic identity IDs and existing record IDs, never raw emails, workspace IDs, user IDs, or tokens. Later imports continue to find the same record even if the email changes. A second canonical user cannot claim that record, and credential-kind mismatches fail closed.
 
 ## CLI Deduplication
 

@@ -1,0 +1,204 @@
+import { existsSync, statSync } from "node:fs";
+import { extname } from "node:path";
+import { spawnSync } from "node:child_process";
+
+export class SafeWorkflowError extends Error {
+  constructor(message, code) {
+    super(String(message).slice(0, 500));
+    this.name = "SafeWorkflowError";
+    this.code = code;
+  }
+}
+
+function defaultRun(command, args) {
+  const result = spawnSync(command, args, {
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "pipe"],
+    shell: false,
+  });
+  return {
+    status: result.status ?? 1,
+    stdout: result.stdout || "",
+    stderr: result.stderr || "",
+  };
+}
+
+function parseJson(stdout, code, message) {
+  try {
+    return JSON.parse(stdout);
+  } catch {
+    throw new SafeWorkflowError(message, code);
+  }
+}
+
+function runJson(run, command, args, code, message) {
+  const result = run(command, args);
+  if (result.status !== 0) throw new SafeWorkflowError(message, code);
+  return parseJson(result.stdout, code, message);
+}
+
+function defaultSleep(milliseconds) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, milliseconds);
+}
+
+function proxyHealthy(options) {
+  const result = options.run(options.opencodexPath, ["health", "--json"]);
+  if (result.status !== 0) return false;
+  try {
+    return JSON.parse(result.stdout)?.ok === true;
+  } catch {
+    return false;
+  }
+}
+
+function waitForProxyHealth(options) {
+  for (let attempt = 0; attempt < options.healthAttempts; attempt += 1) {
+    if (proxyHealthy(options)) return true;
+    if (attempt + 1 < options.healthAttempts) options.sleep(options.healthIntervalMs);
+  }
+  return false;
+}
+
+function inputMode(inputPath) {
+  if (!existsSync(inputPath)) {
+    throw new SafeWorkflowError("选择的文件或文件夹不存在", "INPUT_MISSING");
+  }
+  const stat = statSync(inputPath);
+  if (stat.isDirectory()) return "--dir";
+  if (stat.isFile() && extname(inputPath).toLowerCase() === ".json") return "--file";
+  throw new SafeWorkflowError("请选择一个 JSON 文件或文件夹", "INPUT_UNSUPPORTED");
+}
+
+function sourceFormats(report) {
+  return [...new Set(
+    (Array.isArray(report?.imported) ? report.imported : [])
+      .map((row) => typeof row?.sourceFormat === "string" ? row.sourceFormat : "")
+      .filter(Boolean),
+  )].sort();
+}
+
+function tryProxyReload(options, result) {
+  if (!options.opencodexPath) return { ...result, restart: "unavailable", route: "skipped" };
+  if (!proxyHealthy(options)) return { ...result, restart: "not-running", route: "skipped" };
+
+  const restart = options.run(options.opencodexPath, ["restart"]);
+  if (restart.status !== 0) return { ...result, restart: "failed", route: "skipped" };
+  if (!waitForProxyHealth(options)) return { ...result, restart: "failed", route: "skipped" };
+  if (!options.routeEnabled) return { ...result, restart: "restarted", route: "disabled" };
+
+  try {
+    runJson(
+      options.run,
+      options.nodePath,
+      [options.cliPath, "route", "reconcile"],
+      "ROUTE_RECONCILE_FAILED",
+      "OpenCodex 已重启，但本地路由恢复失败",
+    );
+    const routeReport = runJson(
+      options.run,
+      options.nodePath,
+      [options.cliPath, "route", "verify"],
+      "ROUTE_VERIFY_FAILED",
+      "OpenCodex 已重启，但本地路由验证失败",
+    );
+    return {
+      ...result,
+      restart: "restarted",
+      route: "verified",
+      modelFamilies: routeReport.modelFamilies || { gpt: false, grok: false, gemini: false },
+    };
+  } catch {
+    return { ...result, restart: "restarted", route: "failed" };
+  }
+}
+
+export function runMacImportWorkflow(rawOptions) {
+  const options = {
+    run: defaultRun,
+    routeEnabled: false,
+    healthAttempts: 20,
+    healthIntervalMs: 250,
+    sleep: defaultSleep,
+    ...rawOptions,
+  };
+  if (!options.inputPath || !options.cliPath || !options.nodePath) {
+    throw new SafeWorkflowError("macOS 导入参数不完整", "WORKFLOW_ARGUMENTS_INVALID");
+  }
+  const mode = inputMode(options.inputPath);
+  const baseArgs = [options.cliPath, mode, options.inputPath];
+  const dryRun = runJson(
+    options.run,
+    options.nodePath,
+    [...baseArgs, "--dry-run"],
+    "DRY_RUN_FAILED",
+    "导出文件校验失败，未写入 OpenCodex",
+  );
+  if (!Array.isArray(dryRun.imported) || dryRun.imported.length === 0) {
+    throw new SafeWorkflowError("未识别到可导入账号，未写入 OpenCodex", "DRY_RUN_EMPTY");
+  }
+
+  const imported = runJson(
+    options.run,
+    options.nodePath,
+    baseArgs,
+    "IMPORT_FAILED",
+    "正式导入失败；请检查 OpenCodex 配置权限",
+  );
+  const verified = runJson(
+    options.run,
+    options.nodePath,
+    [options.cliPath, "--verify"],
+    "VERIFY_FAILED",
+    `导入已写入，但 OpenCodex 验证未通过。备份: ${imported.backupPath || "未生成"}`,
+  );
+  if (!verified.ok) {
+    throw new SafeWorkflowError(
+      `导入已写入，但 OpenCodex 验证未通过。备份: ${imported.backupPath || "未生成"}`,
+      "VERIFY_FAILED",
+    );
+  }
+
+  const result = {
+    imported: Array.isArray(imported.imported) ? imported.imported.length : dryRun.imported.length,
+    formats: sourceFormats(imported).length > 0 ? sourceFormats(imported) : sourceFormats(dryRun),
+    backupPath: imported.backupPath || null,
+    verified: true,
+  };
+  return tryProxyReload(options, result);
+}
+
+function restartLabel(value) {
+  return {
+    restarted: "已重启",
+    failed: "失败（账号导入已验证）",
+    "not-running": "未运行",
+    unavailable: "不可用",
+  }[value] || "未执行";
+}
+
+function routeLabel(value) {
+  return {
+    verified: "已验证",
+    failed: "失败",
+    skipped: "未执行",
+    disabled: "未启用",
+  }[value] || "未执行";
+}
+
+export function formatMacResult(result) {
+  const families = result.modelFamilies || {};
+  const familyText = [
+    families.gpt ? "GPT" : null,
+    families.grok ? "Grok" : null,
+    families.gemini ? "Gemini" : null,
+  ].filter(Boolean).join(", ") || "未验证";
+  return [
+    `导入账号: ${Number(result.imported) || 0}`,
+    `来源格式: ${(result.formats || []).join(", ") || "未知"}`,
+    `备份: ${result.backupPath || "未生成"}`,
+    `OpenCodex 验证: ${result.verified ? "通过" : "未通过"}`,
+    `代理重启: ${restartLabel(result.restart)}`,
+    `路由: ${routeLabel(result.route)}`,
+    `模型族: ${familyText}`,
+  ].join("\n");
+}

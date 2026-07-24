@@ -1,6 +1,6 @@
 # Codex Local No-Login Routing Design
 
-Status: approved in conversation on 2026-07-24; awaiting written-spec review
+Status: implemented and verified on 2026-07-24
 
 ## Context
 
@@ -9,7 +9,7 @@ The importer already writes supported credential exports into OpenCodex's local 
 The current machine has two local routing targets:
 
 - `codex_local_access` at `http://192.168.1.7:8080/v1`, which must remain available as a dormant fallback.
-- OpenCodex at `http://127.0.0.1:10100/v1`, which must become the default.
+- OpenCodex at the configured loopback endpoint, defaulting to `http://127.0.0.1:10100/v1`, which must become the default.
 
 OpenCodex 2.7.35 currently injects `openai_base_url` and keeps Codex's built-in OpenAI provider. That provider requires OpenAI authentication, so Codex still presents an OpenAI/ChatGPT login gate even when OpenCodex later replaces the upstream credential with an account-pool credential.
 
@@ -19,13 +19,13 @@ OpenCodex rewrites `~/.codex/config.toml` during start, restart, and sync. A one
 
 ## Goals
 
-- Make `opencodex_local` at `http://127.0.0.1:10100/v1` the default Codex provider.
+- Make `opencodex_local` at the configured loopback endpoint (default `http://127.0.0.1:10100/v1`) the default Codex provider.
 - Set `requires_openai_auth = false` so local Codex use does not require a GPT/OpenAI login.
 - Keep existing OpenAI authentication files untouched; the feature neither requires nor deletes them.
 - Preserve the existing `codex_local_access` provider as an inactive fallback.
 - Preserve all unrelated Codex settings and project configuration.
 - Keep the route active after Codex restart, macOS login, OpenCodex restart/sync, and Codex application updates.
-- Continue loading the OpenCodex-generated model catalog so currently configured GPT, Grok, and Gemini models remain selectable and route through port 10100.
+- Continue loading the OpenCodex-generated model catalog so currently configured GPT, Grok, and Gemini models remain selectable and route through the configured loopback port.
 - Provide explicit enable, status, reconcile, verify, and disable operations.
 - Integrate route reconciliation into the macOS one-click importer after it restarts OpenCodex.
 
@@ -87,7 +87,7 @@ Enabling local mode performs this order:
 1. Locate the `opencodex` executable without guessing an incomplete Finder `PATH`.
 2. Confirm the configured server host is loopback (`127.0.0.1`, `localhost`, or `::1`). Refuse no-login mode for non-loopback binding.
 3. Install or update OpenCodex's supported per-user background service.
-4. Wait for `http://127.0.0.1:10100/healthz` using condition polling with a bounded timeout.
+4. Wait for the configured loopback `/healthz` endpoint using condition polling with a bounded timeout.
 5. Confirm `/v1/models` returns a non-empty catalog without sending an OpenAI bearer token.
 6. Apply the managed Codex configuration.
 7. Install and load the route reconciler LaunchAgent.
@@ -97,13 +97,13 @@ If the proxy cannot become healthy, the controller does not switch Codex's activ
 
 The LaunchAgent has `RunAtLoad` enabled and watches `~/.codex/config.toml`. Its executable is the absolute installed importer path. Reconciliation is idempotent, writes no logs containing credentials, and emits only status/error codes suitable for a small rotating local log.
 
-The existing OpenCodex shim is not required. If it exists, the status command reports it, but this feature does not patch or depend on files under `/Applications/ChatGPT.app`.
+The existing OpenCodex shim is not required. Route status reports this explicitly with `codexAutostartShimRequired: false`; the feature does not patch or depend on files under `/Applications/ChatGPT.app`.
 
 ## Model Catalog and Routing
 
 OpenCodex remains responsible for creating and updating `~/.codex/opencodex-catalog.json`. The importer does not duplicate the catalog or hard-code model IDs.
 
-Codex uses the OpenCodex catalog for its picker, but sends all selected model IDs through the active `opencodex_local` provider. This includes native-looking GPT IDs and routed IDs such as the current Grok and Gemini entries. OpenCodex then chooses the actual provider and account.
+Codex uses the OpenCodex catalog for its picker, but sends all selected model IDs through the active `opencodex_local` provider. This includes native-looking GPT IDs and routed IDs such as the current Grok and Gemini entries. OpenCodex then chooses the actual provider and account. Verification also requires `model_catalog_json` to reference the catalog file that was checked.
 
 Generic verification reports the model families present without exposing credentials. On this machine, release acceptance additionally requires at least one model in each of these families after a fresh Codex restart:
 
@@ -131,7 +131,7 @@ The macOS application installer offers local mode as part of installation and en
 
 1. Verify the imported OpenCodex account store.
 2. Restart OpenCodex when available.
-3. Wait for health.
+3. Wait for health after restart.
 4. Reconcile the no-login route.
 5. Verify route, catalog, and model-family visibility.
 
