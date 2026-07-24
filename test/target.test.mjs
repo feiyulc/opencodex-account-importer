@@ -102,6 +102,175 @@ test("re-import refresh token refreshes fingerprint and clears old validation", 
   assert.equal(second.lastCodexValidationStatus, undefined);
 });
 
+test("five Team users sharing one workspace create five pool records", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-team-"));
+  const accounts = Array.from({ length: 5 }, (_, index) => ({
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "sub2api-openai-oauth",
+    accountId: "workspace-shared",
+    userId: `user-${index + 1}`,
+    email: `user-${index + 1}@example.invalid`,
+    accessToken: `access-${index + 1}-placeholder`,
+    refreshToken: `refresh-${index + 1}-placeholder`,
+    expiresAt: 2000000000000,
+  }));
+
+  applyAccountsToOpenCodex(root, accounts);
+
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const store = JSON.parse(readFileSync(join(root, "codex-accounts.json"), "utf8"));
+  assert.equal(config.codexAccounts.length, 5);
+  assert.equal(new Set(config.codexAccounts.map((row) => row.id)).size, 5);
+  assert.equal(Object.keys(store).length, 5);
+  assert.equal(config.codexAccounts.every((row) => row.chatgptAccountId === "workspace-shared"), true);
+  assert.equal(verifyOpenCodex(root).accountCount, 5);
+});
+
+test("re-importing one Team user updates only its deterministic record", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-team-"));
+  const first = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-shared",
+    userId: "user-one",
+    email: "one@example.invalid",
+    accessToken: "access-one-placeholder",
+    refreshToken: "refresh-one-placeholder",
+    expiresAt: 2000000000000,
+  };
+  applyAccountsToOpenCodex(root, [first]);
+  const firstConfig = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const id = firstConfig.codexAccounts[0].id;
+
+  applyAccountsToOpenCodex(root, [{
+    ...first,
+    email: "renamed@example.invalid",
+    accessToken: "access-two-placeholder",
+    refreshToken: "refresh-two-placeholder",
+  }]);
+
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const store = JSON.parse(readFileSync(join(root, "codex-accounts.json"), "utf8"));
+  assert.equal(config.codexAccounts.length, 1);
+  assert.equal(config.codexAccounts[0].id, id);
+  assert.equal(config.codexAccounts[0].email, "renamed@example.invalid");
+  assert.equal(store[id].credential.refreshToken, "refresh-two-placeholder");
+  assert.equal(store[id].generation, 1);
+});
+
+test("two user IDs remain distinct even with the same workspace and email", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-team-"));
+  const base = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-shared",
+    email: "shared@example.invalid",
+    expiresAt: 2000000000000,
+  };
+
+  applyAccountsToOpenCodex(root, [
+    { ...base, userId: "user-one", accessToken: "access-one", refreshToken: "refresh-one" },
+    { ...base, userId: "user-two", accessToken: "access-two", refreshToken: "refresh-two" },
+  ]);
+
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  assert.equal(config.codexAccounts.length, 2);
+  assert.equal(new Set(config.codexAccounts.map((row) => row.id)).size, 2);
+});
+
+test("a later user ID migrates the exact email-fallback record without renaming it", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-team-"));
+  const base = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-shared",
+    email: "one@example.invalid",
+    accessToken: "access-one",
+    refreshToken: "refresh-one",
+    expiresAt: 2000000000000,
+  };
+  applyAccountsToOpenCodex(root, [base]);
+  const before = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const legacyId = before.codexAccounts[0].id;
+
+  applyAccountsToOpenCodex(root, [{
+    ...base,
+    userId: "user-one",
+    accessToken: "access-two",
+    refreshToken: "refresh-two",
+  }]);
+
+  const after = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  assert.equal(after.codexAccounts.length, 1);
+  assert.equal(after.codexAccounts[0].id, legacyId);
+});
+
+test("a user-less export cannot overwrite an existing user-key record", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-team-"));
+  const account = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-shared",
+    userId: "user-one",
+    email: "one@example.invalid",
+    accessToken: "access-one",
+    refreshToken: "refresh-one",
+    expiresAt: 2000000000000,
+  };
+  applyAccountsToOpenCodex(root, [account]);
+
+  assert.throws(
+    () => applyAccountsToOpenCodex(root, [{ ...account, userId: undefined }]),
+    { code: "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY" },
+  );
+});
+
+test("an exact legacy workspace and email record is updated in place", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-team-"));
+  writeFileSync(join(root, "config.json"), `${JSON.stringify({
+    codexAccounts: [{
+      id: "legacy-record",
+      email: "one@example.invalid",
+      chatgptAccountId: "workspace-shared",
+      isMain: false,
+    }],
+  })}\n`);
+  writeFileSync(join(root, "codex-accounts.json"), `${JSON.stringify({
+    "legacy-record": {
+      generation: 0,
+      credential: {
+        accessToken: "access-old",
+        refreshToken: "refresh-old",
+        expiresAt: 1,
+        chatgptAccountId: "workspace-shared",
+      },
+    },
+  })}\n`);
+
+  applyAccountsToOpenCodex(root, [{
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-shared",
+    userId: "user-one",
+    email: "one@example.invalid",
+    accessToken: "access-new",
+    refreshToken: "refresh-new",
+    expiresAt: 2000000000000,
+  }]);
+
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const store = JSON.parse(readFileSync(join(root, "codex-accounts.json"), "utf8"));
+  assert.equal(config.codexAccounts.length, 1);
+  assert.equal(config.codexAccounts[0].id, "legacy-record");
+  assert.equal(store["legacy-record"].credential.refreshToken, "refresh-new");
+});
+
 test("verify fails when the target has no OpenCodex files", () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-import-test-"));
   assert.equal(verifyOpenCodex(root).ok, false);

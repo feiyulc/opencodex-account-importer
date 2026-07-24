@@ -1,7 +1,16 @@
 import { createHash } from "node:crypto";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { redactAccount, stableFingerprint } from "./parsers.mjs";
+import { redactAccount } from "./parsers.mjs";
+import { deterministicImporterId, normalizeEmail, stableFingerprint } from "./account-identity.mjs";
+
+export class OpenCodexTargetError extends Error {
+  constructor(message, code) {
+    super(message);
+    this.name = "OpenCodexTargetError";
+    this.code = code;
+  }
+}
 
 function readJson(path, fallback = {}) {
   if (!existsSync(path)) return fallback;
@@ -10,11 +19,6 @@ function readJson(path, fallback = {}) {
 
 function accountKey(account) {
   return account.accountId || account.email || stableFingerprint(account);
-}
-
-function idSlug(account) {
-  const base = (account.email || account.accountId || "account").toLowerCase().replace(/@/g, "-").replace(/[^a-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 42) || "account";
-  return `import-${base}-${stableFingerprint(account).slice(0, 8)}`;
 }
 
 function atomicWriteJson(path, value) {
@@ -60,18 +64,63 @@ const OAUTH_PROVIDER_DEFAULTS = {
 
 function findCodexId(config, account) {
   const rows = Array.isArray(config.codexAccounts) ? config.codexAccounts : [];
+  const deterministicId = deterministicImporterId(account);
+  if (rows.some((row) => row?.id === deterministicId)) return deterministicId;
+
+  if (account.provider === "openai" && account.kind === "codex-oauth") {
+    const emailFallbackId = deterministicImporterId({ ...account, userId: undefined });
+    if (account.userId && rows.some((row) => row?.id === emailFallbackId)) return emailFallbackId;
+
+    const email = normalizeEmail(account.email);
+    const matches = rows.filter((row) => row
+      && !row.isMain
+      && row.chatgptAccountId === account.accountId
+      && normalizeEmail(row.email) === email);
+    const newIdentityRows = matches.filter((row) => (
+      typeof row.id === "string"
+      && /^import-openai-codex-oauth-[a-f0-9]{12}$/.test(row.id)
+    ));
+    if (!account.userId && newIdentityRows.length > 0) {
+      throw new OpenCodexTargetError(
+        "缺少 ChatGPT user ID，无法确定要更新的 Team/K12 用户",
+        "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY",
+      );
+    }
+    const legacyMatches = matches.filter((row) => !newIdentityRows.includes(row));
+    if (legacyMatches.length > 1) {
+      throw new OpenCodexTargetError(
+        "发现多个相同 workspace/email 的旧账号记录，拒绝猜测",
+        "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY",
+      );
+    }
+    return legacyMatches[0]?.id;
+  }
+
   const identity = accountKey(account);
-  return rows.find((row) => row && (row.chatgptAccountId === identity || (account.email && String(row.email || "").toLowerCase() === account.email.toLowerCase())))?.id;
+  const matches = rows.filter((row) => row && (
+    row.chatgptAccountId === identity
+    || (account.email && normalizeEmail(row.email) === normalizeEmail(account.email))
+  ));
+  if (matches.length > 1) {
+    throw new OpenCodexTargetError(
+      "发现多个旧账号记录，拒绝猜测",
+      "AMBIGUOUS_CODEX_ACCOUNT_IDENTITY",
+    );
+  }
+  return matches[0]?.id;
 }
 
 function uniqueId(config, account) {
   const existing = findCodexId(config, account);
   if (existing) return existing;
   const rows = Array.isArray(config.codexAccounts) ? config.codexAccounts : [];
-  const base = idSlug(account);
-  let id = base;
-  let index = 2;
-  while (rows.some((row) => row?.id === id)) id = `${base}-${index++}`;
+  const id = deterministicImporterId(account);
+  if (rows.some((row) => row?.id === id)) {
+    throw new OpenCodexTargetError(
+      "确定性账号 ID 与现有记录冲突",
+      "CODEX_ACCOUNT_ID_COLLISION",
+    );
+  }
   return id;
 }
 
