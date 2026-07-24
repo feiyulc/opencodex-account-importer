@@ -27,3 +27,5 @@ jobs:
       - run: npm run check
       - run: npm run check:package
       - run: npm run check:macos-app
+      - if: runner.os == 'macOS'
+        run: npm run check:macos-release

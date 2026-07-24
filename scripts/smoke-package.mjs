@@ -38,10 +38,12 @@ try {
 
   const cli = join(prefix, "node_modules", "opencodex-account-importer", "bin", "ocx-import.mjs");
   const installer = join(prefix, "node_modules", "opencodex-account-importer", "bin", "ocx-import-install-macos.mjs");
+  const releaseBuilder = join(prefix, "node_modules", "opencodex-account-importer", "bin", "ocx-import-build-macos.mjs");
   const macosRunner = join(prefix, "node_modules", "opencodex-account-importer", "bin", "ocx-import-macos.mjs");
   run(process.execPath, [cli, "--version"]);
   run(process.execPath, [cli, "--help"]);
   run(process.execPath, [installer, "--help"]);
+  run(process.execPath, [releaseBuilder, "--help"]);
   run(process.execPath, [macosRunner, "--help"]);
   const installedBin = join(prefix, "node_modules", ".bin");
   const installerCommand = join(
@@ -49,6 +51,11 @@ try {
     process.platform === "win32" ? "ocx-import-install-macos.cmd" : "ocx-import-install-macos",
   );
   run(installerCommand, ["--help"]);
+  const releaseBuilderCommand = join(
+    installedBin,
+    process.platform === "win32" ? "ocx-import-build-macos.cmd" : "ocx-import-build-macos",
+  );
+  run(releaseBuilderCommand, ["--help"]);
 
   const importHome = join(work, "import-home");
   const importFile = join(work, "account.json");
