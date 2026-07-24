@@ -57,6 +57,18 @@ The release artifact is generated from the checked-out source and a clean tempor
 
 The existing workflow module remains the single implementation of import behavior. The release app supplies it with runtime paths resolved at invocation time.
 
+Every machine-specific path is resolved on the user's Mac at runtime. No build-time user path is valid in the release artifact:
+
+- The application root comes from AppleScript `path to me`.
+- The bundled runtime root is derived as `Contents/Resources/runtime` under that application root.
+- The input path comes from the Finder-selected or dropped alias.
+- The current user home comes from the running process, not from a compiled string.
+- OpenCodex account storage uses `OPENCODEX_HOME` only when the user explicitly sets it; otherwise the existing importer resolves the current user's `~/.opencodex`.
+- Codex routing uses the current user's existing `~/.codex` defaults and explicit `OCX_IMPORT_*` overrides only when supplied.
+- Node.js and OpenCodex executable paths are discovered on the current machine for each invocation. The build machine's executable paths are never used as fallbacks.
+
+Path resolution must preserve spaces and non-ASCII characters. Each resolved path is validated for the expected file type and executable permission before use. A missing or ambiguous path produces a safe error rather than selecting a similarly named file.
+
 The AppleScript stores no absolute developer paths. On each invocation it:
 
 1. Resolves `path to me` and derives `Contents/Resources` from the application bundle.
@@ -104,6 +116,7 @@ The existing user-local installer remains unchanged in purpose, but its implemen
 
 - Render the portable AppleScript with synthetic bundle paths and assert it contains no developer home, absolute runtime placeholders, or account-like values.
 - Test runtime and executable candidate resolution with injected environment/PATH values.
+- Test user homes and application paths containing spaces and non-ASCII characters.
 - Test missing Node and missing OpenCodex errors without touching real user state.
 - Verify the bundle allow-list excludes credentials, fixtures, `.codex`, `.opencodex`, and unrelated source files.
 
@@ -131,4 +144,5 @@ The existing user-local installer remains unchanged in purpose, but its implemen
 - A clean temporary extraction runs the Finder workflow using only bundled runtime files plus the user's installed Node.js/OpenCodex.
 - A synthetic import passes dry-run, formal write, and verification in an isolated home.
 - No compiled script or release asset contains `/Users/feiyu`, unreplaced placeholders, tokens, emails, account IDs, or raw JSON.
+- Moving the extracted app to a different directory or user home does not invalidate its runtime paths.
 - Existing CLI behavior, all supported formats, local no-login routing, and the current test suites remain passing.
