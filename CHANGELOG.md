@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.0 - 2026-07-24
+
+- Publish a portable macOS Finder application with a bundled importer runtime and no account data.
+- Resolve app, user-home, Node.js, OpenCodex, Codex, and OpenCodex account paths on the user's Mac at runtime.
+- Add signed-bundle, relocation, isolated-import, secret-scan, reproducible zip, and SHA-256 verification.
+
 ## 0.3.4 - 2026-07-24
 
 - Complete Windows CI portability by gating the remaining Unix permission assertion.

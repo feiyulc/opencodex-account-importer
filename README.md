@@ -31,9 +31,35 @@ ocx-import --version
 
 支持 macOS、Windows 和 Linux。
 
+### 直接下载 macOS 应用
+
+从 [GitHub Releases](https://github.com/feiyulc/opencodex-account-importer/releases/latest) 下载：
+
+- `OpenCodex-Account-Importer-macOS-v0.4.0.zip`
+- `OpenCodex-Account-Importer-macOS-v0.4.0.zip.sha256`
+
+校验下载文件：
+
+```bash
+cd ~/Downloads
+LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-v0.4.0.zip.sha256
+```
+
+输出包含 `OK` 后，解压并把 `OpenCodex Account Importer.app` 拖入“应用程序”。应用经过 ad-hoc 签名但未使用 Apple Developer ID 公证；首次打开如被 Gatekeeper 阻止，请在 Finder 中右键应用并选择“打开”。
+
+应用不捆绑 Node.js、OpenCodex 或任何账号数据。它会在每次运行时自动获取当前 Mac 的用户 Home、应用自身 runtime、选择或拖入的 JSON、`~/.codex`、`~/.opencodex`、Node.js 和 OpenCodex 路径，不使用发布者电脑的路径。需要预先安装 Node.js 20+ 和 OpenCodex。
+
+双击应用可选择一个 JSON 文件或文件夹，也可以把 JSON/文件夹拖到应用图标上。需要同时安装持久免登录路由时运行：
+
+```bash
+npm install -g github:feiyulc/opencodex-account-importer@v0.4.0
+ocx-import route enable
+ocx-import route verify --require-families gpt,grok,gemini
+```
+
 ### macOS 一键应用
 
-安装命令行工具后运行：
+也可以通过 CLI 自动安装或更新 Finder 应用和路由：
 
 ```bash
 ocx-import-install-macos
@@ -144,6 +170,7 @@ ocx-import --verify
 ## 兼容性
 
 - Node.js 20 或更高版本。
+- macOS 下载应用为 ad-hoc 签名版本，未进行 Apple Developer ID 公证。
 - 当前适配基准为 OpenCodex `2.7.35` 和 Codex `0.146.0-alpha.3.1`。
 - OpenCodex 的账号文件结构不是稳定公开 API；升级 OpenCodex 后建议先使用 `--dry-run` 和 `--verify`。
 
