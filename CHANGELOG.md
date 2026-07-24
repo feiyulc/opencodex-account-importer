@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.4 - 2026-07-24
+
+- Complete Windows CI portability by gating the remaining Unix permission assertion.
+
 ## 0.3.3 - 2026-07-24
 
 - Fix Windows test fixtures by encoding native paths as valid TOML strings.

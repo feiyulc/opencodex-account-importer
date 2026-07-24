@@ -133,7 +133,9 @@ test("enable waits for service health before writing config", async () => {
   assert.equal(result.ok, true);
   assert.deepEqual(events, ["service", "health", "models"]);
   assert.match(readFileSync(options.codexConfigPath, "utf8"), /^model_provider = "opencodex_local"$/m);
-  assert.equal(statSync(options.routeStatePath).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(options.routeStatePath).mode & 0o777, 0o600);
+  }
   assert.equal(existsSync(result.backupPath), true);
 });
 
