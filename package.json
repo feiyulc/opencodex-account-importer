@@ -1,6 +1,6 @@
 {
   "name": "opencodex-account-importer",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Import existing Antigravity Tools, Sub2API, CLIProxyAPI, and Cockpit Tools credentials into OpenCodex without OAuth login.",
   "keywords": [
     "opencodex",
@@ -21,13 +21,15 @@
   },
   "type": "module",
   "bin": {
-    "ocx-import": "bin/ocx-import.mjs"
+    "ocx-import": "bin/ocx-import.mjs",
+    "ocx-import-install-macos": "bin/ocx-import-install-macos.mjs"
   },
   "scripts": {
     "test": "node --test",
-    "check:syntax": "node --check bin/ocx-import.mjs && node --check src/parsers.mjs && node --check src/opencodex-target.mjs",
+    "check:syntax": "node --check bin/ocx-import.mjs && node --check bin/ocx-import-macos.mjs && node --check bin/ocx-import-install-macos.mjs && node --check src/account-identity.mjs && node --check src/parsers.mjs && node --check src/opencodex-target.mjs && node --check src/codex-route-config.mjs && node --check src/codex-route-controller.mjs && node --check src/macos-workflow.mjs && node --check src/macos-route-agent.mjs && node --check src/macos-installer.mjs",
     "check:secrets": "node scripts/check-secrets.mjs",
     "check:package": "node scripts/smoke-package.mjs",
+    "check:macos-app": "node scripts/smoke-macos-app.mjs",
     "check": "npm run check:syntax && npm run check:secrets && npm test"
   },
   "engines": {
@@ -40,7 +42,10 @@
   "files": [
     "bin/ocx-import.mjs",
     "bin/ocx-import.cmd",
+    "bin/ocx-import-macos.mjs",
+    "bin/ocx-import-install-macos.mjs",
     "src/",
+    "assets/",
     "README.md",
     "LICENSE"
   ]

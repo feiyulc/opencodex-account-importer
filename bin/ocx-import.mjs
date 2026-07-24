@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import { detectAndParse, redactAccount } from "../src/parsers.mjs";
 import { applyAccountsToOpenCodex, verifyOpenCodex } from "../src/opencodex-target.mjs";
-import { createRouteController } from "../src/codex-route-controller.mjs";
+import { createRouteController, defaultRouteOptions } from "../src/codex-route-controller.mjs";
 import { accountIdentityKey } from "../src/account-identity.mjs";
+import { installRouteAgent, removeRouteAgent, routeAgentStatus } from "../src/macos-route-agent.mjs";
 
 const packageVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -102,8 +104,27 @@ function routeOptionsFromEnv(env = process.env) {
 
 async function runRouteCommand(argv) {
   const { action, requiredFamilies } = parseRouteArgs(argv);
-  const controller = createRouteController(routeOptionsFromEnv());
-  const report = await controller[action]();
+  const overrides = routeOptionsFromEnv();
+  const effective = defaultRouteOptions(overrides);
+  const controller = createRouteController(overrides);
+  const manageAgent = process.platform === "darwin" && !process.env.OCX_IMPORT_ROUTE_STATE;
+  if (action === "disable" && manageAgent) removeRouteAgent();
+  let report = await controller[action]();
+  if (action === "enable" && manageAgent) {
+    try {
+      const agent = installRouteAgent({
+        nodePath: process.execPath,
+        cliPath: fileURLToPath(import.meta.url),
+        codexConfigPath: effective.codexConfigPath,
+      });
+      report = { ...report, routeAgent: agent.active };
+    } catch (error) {
+      await controller.disable();
+      throw error;
+    }
+  } else if (action === "status" && manageAgent) {
+    report = { ...report, routeAgent: routeAgentStatus().active };
+  }
   if (action === "verify") {
     const missing = requiredFamilies.filter((family) => !report.modelFamilies?.[family]);
     if (missing.length > 0) {
