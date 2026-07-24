@@ -56,7 +56,7 @@ function fixtureOptions(overrides = {}) {
   const backupRoot = join(importerDir, "backups");
   writeFileSync(codexConfigPath, `model = "model-placeholder"
 model_provider = "codex_local_access"
-model_catalog_json = "${catalogPath}"
+model_catalog_json = ${JSON.stringify(catalogPath)}
 
 [model_providers.codex_local_access]
 name = "LAN fallback"

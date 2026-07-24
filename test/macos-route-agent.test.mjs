@@ -68,7 +68,9 @@ test("install writes a private plist and bootstraps the exact user domain", () =
   });
 
   assert.equal(existsSync(result.plistPath), true);
-  assert.equal(statSync(result.plistPath).mode & 0o777, 0o600);
+  if (process.platform !== "win32") {
+    assert.equal(statSync(result.plistPath).mode & 0o777, 0o600);
+  }
   assert.deepEqual(calls.map(({ args }) => args), [
     ["bootout", "gui/501", result.plistPath],
     ["bootstrap", "gui/501", result.plistPath],

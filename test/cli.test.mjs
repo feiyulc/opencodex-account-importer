@@ -31,7 +31,7 @@ wire_api = "responses"
 requires_openai_auth = true
 `;
   writeFileSync(codexConfigPath, applyLocalRoute(
-    `model_catalog_json = "${catalogPath}"\n\n${fallback}`,
+    `model_catalog_json = ${JSON.stringify(catalogPath)}\n\n${fallback}`,
     { previousProvider: "codex_local_access" },
   ).content);
   writeFileSync(routeStatePath, JSON.stringify({ schemaVersion: 1, previousProvider: "codex_local_access" }));

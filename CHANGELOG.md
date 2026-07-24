@@ -2,6 +2,11 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.3 - 2026-07-24
+
+- Fix Windows test fixtures by encoding native paths as valid TOML strings.
+- Avoid asserting Unix permission bits on Windows.
+
 ## 0.3.2 - 2026-07-24
 
 - Preserve executable permissions for the macOS installer and test the installed npm bin directly.
