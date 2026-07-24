@@ -52,7 +52,7 @@ LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-v0.4.1.zip.sha256
 双击应用可选择一个 JSON 文件或文件夹，也可以把 JSON/文件夹拖到应用图标上。需要同时安装持久免登录路由时运行：
 
 ```bash
-npm install -g github:feiyulc/opencodex-account-importer@v0.4.1
+npm install -g github:feiyulc/opencodex-account-importer#v0.4.1
 ocx-import route enable
 ocx-import route verify --require-families gpt,grok,gemini
 ```
