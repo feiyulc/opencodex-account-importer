@@ -50,6 +50,24 @@ function runCli(args, env = isolatedEnv()) {
   });
 }
 
+function jwt(payload) {
+  const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+  return `${encode({ alg: "none" })}.${encode(payload)}.signature`;
+}
+
+function importFixture(rows) {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-cli-team-"));
+  tempRoots.push(root);
+  const file = join(root, "team-export.json");
+  const opencodexHome = join(root, "opencodex");
+  mkdirSync(opencodexHome, { recursive: true });
+  writeFileSync(file, JSON.stringify({ accounts: rows }));
+  return {
+    file,
+    env: { ...process.env, OPENCODEX_HOME: opencodexHome },
+  };
+}
+
 test("route status is isolated from account import arguments", () => {
   const result = runCli(["route", "status"]);
 
@@ -81,4 +99,44 @@ test("help documents the route lifecycle", () => {
   for (const action of ["enable", "status", "reconcile", "verify", "disable"]) {
     assert.match(result.stdout, new RegExp(`route ${action}`));
   }
+});
+
+test("dry-run preserves five Team users sharing one workspace", () => {
+  const rows = Array.from({ length: 5 }, (_, index) => ({
+    platform: "openai",
+    credentials: {
+      access_token: jwt({ exp: 2000000000, chatgpt_account_id: "workspace-shared" }),
+      refresh_token: `refresh-${index + 1}-placeholder`,
+      chatgpt_account_id: "workspace-shared",
+      chatgpt_user_id: `user-${index + 1}`,
+      email: `user-${index + 1}@example.invalid`,
+    },
+  }));
+  const fixture = importFixture(rows);
+
+  const result = runCli(["--file", fixture.file, "--dry-run"], fixture.env);
+
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.imported.length, 5);
+  assert.equal(new Set(report.imported.map((row) => row.fingerprint)).size, 5);
+});
+
+test("dry-run eliminates an exact duplicate Team row", () => {
+  const row = {
+    platform: "openai",
+    credentials: {
+      access_token: jwt({ exp: 2000000000, chatgpt_account_id: "workspace-shared" }),
+      refresh_token: "refresh-placeholder",
+      chatgpt_account_id: "workspace-shared",
+      chatgpt_user_id: "user-one",
+      email: "one@example.invalid",
+    },
+  };
+  const fixture = importFixture([row, row]);
+
+  const result = runCli(["--file", fixture.file, "--dry-run"], fixture.env);
+
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).imported.length, 1);
 });

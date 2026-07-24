@@ -4,6 +4,7 @@ import { dirname, join, resolve } from "node:path";
 import { detectAndParse, redactAccount } from "../src/parsers.mjs";
 import { applyAccountsToOpenCodex, verifyOpenCodex } from "../src/opencodex-target.mjs";
 import { createRouteController } from "../src/codex-route-controller.mjs";
+import { accountIdentityKey } from "../src/account-identity.mjs";
 
 const packageVersion = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version;
 
@@ -178,7 +179,7 @@ if (errors.length > 0 && !args.allowPartial) {
   console.error(JSON.stringify({ imported: 0, errors, message: "存在解析错误，默认不执行部分导入；如确认需要部分导入，请加 --allow-partial" }, null, 2));
   process.exit(1);
 }
-const deduped = [...new Map(accounts.map((account) => [`${account.provider}:${account.accountId || account.email || account.source}`, account])).values()];
+const deduped = [...new Map(accounts.map((account) => [accountIdentityKey(account), account])).values()];
 let result;
 try {
   result = applyAccountsToOpenCodex(root, deduped, args);
