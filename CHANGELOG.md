@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.2 - 2026-07-24
+
+- Preserve executable permissions for the macOS installer and test the installed npm bin directly.
+
 ## 0.3.1 - 2026-07-24
 
 - Fix Windows CI and CLI process tests by converting file URLs to native paths.

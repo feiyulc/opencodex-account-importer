@@ -43,6 +43,12 @@ try {
   run(process.execPath, [cli, "--help"]);
   run(process.execPath, [installer, "--help"]);
   run(process.execPath, [macosRunner, "--help"]);
+  const installedBin = join(prefix, "node_modules", ".bin");
+  const installerCommand = join(
+    installedBin,
+    process.platform === "win32" ? "ocx-import-install-macos.cmd" : "ocx-import-install-macos",
+  );
+  run(installerCommand, ["--help"]);
 
   const importHome = join(work, "import-home");
   const importFile = join(work, "account.json");
