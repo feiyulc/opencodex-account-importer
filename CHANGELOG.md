@@ -2,6 +2,10 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.1 - 2026-07-24
+
+- Fix Windows CI and CLI process tests by converting file URLs to native paths.
+
 ## 0.3.0 - 2026-07-24
 
 - Preserve distinct Team/K12 users that share one ChatGPT workspace ID.

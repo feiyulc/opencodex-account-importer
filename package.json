@@ -1,6 +1,6 @@
 {
   "name": "opencodex-account-importer",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Import existing Antigravity Tools, Sub2API, CLIProxyAPI, and Cockpit Tools credentials into OpenCodex without OAuth login.",
   "keywords": [
     "opencodex",

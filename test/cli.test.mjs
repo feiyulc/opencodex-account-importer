@@ -4,9 +4,10 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { applyLocalRoute } from "../src/codex-route-config.mjs";
 
-const cli = new URL("../bin/ocx-import.mjs", import.meta.url);
+const cli = fileURLToPath(new URL("../bin/ocx-import.mjs", import.meta.url));
 const tempRoots = [];
 
 test.afterEach(() => {
@@ -46,7 +47,7 @@ requires_openai_auth = true
 }
 
 function runCli(args, env = isolatedEnv()) {
-  return spawnSync(process.execPath, [cli.pathname, ...args], {
+  return spawnSync(process.execPath, [cli, ...args], {
     encoding: "utf8",
     env,
     stdio: ["ignore", "pipe", "pipe"],
