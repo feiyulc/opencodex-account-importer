@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.2 - 2026-07-24
+
+- Show allowlisted, redacted parser details in the macOS application when validation fails.
+- Distinguish incomplete Sub2API OpenAI OAuth exports that omit `credentials.refresh_token`.
+- Explain why access-only OpenAI credentials cannot be persisted in the OpenCodex account pool.
+
 ## 0.4.1 - 2026-07-24
 
 - Fix portable macOS app discovery for Node.js installed at `~/.local/bin/node`.

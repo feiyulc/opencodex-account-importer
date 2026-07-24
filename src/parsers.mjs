@@ -221,7 +221,13 @@ function parseSub2ApiRow(row, source) {
   }
   if (platform.includes("openai") || platform.includes("gpt")) {
     const accessToken = nonEmpty(credentials.access_token, "credentials.access_token");
-    const refreshToken = nonEmpty(credentials.refresh_token, "credentials.refresh_token");
+    const refreshToken = text(credentials.refresh_token);
+    if (!refreshToken) {
+      throw new ImportFormatError(
+        "Sub2API OpenAI OAuth 缺少 credentials.refresh_token；OpenCodex 账号池无法在 access token 过期后刷新，请从 Sub2API 导出包含 refresh_token 的完整 OAuth 账号",
+        "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED",
+      );
+    }
     const idToken = text(credentials.id_token);
     const accountId = resolveAccountId(
       [credentials.chatgpt_account_id, credentials.account_id],

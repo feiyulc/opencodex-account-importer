@@ -97,6 +97,24 @@ test("Sub2API envelope 支持 GPT OAuth，不要求 CPA 顶层 type", () => {
   assert.equal(account.accountId, "acct-2");
 });
 
+test("Sub2API access-only OpenAI OAuth reports that OpenCodex needs a refresh token", () => {
+  assert.throws(
+    () => parseSub2ApiExport({ accounts: [{
+      platform: "openai",
+      type: "oauth",
+      credentials: {
+        access_token: jwt({ exp: 2000000000, chatgpt_account_id: "acct-access-only" }),
+        chatgpt_account_id: "acct-access-only",
+        chatgpt_user_id: "user-access-only",
+        email: "access-only@example.invalid",
+      },
+    }] }),
+    (error) => error.code === "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED"
+      && /OpenCodex/.test(error.message)
+      && /credentials\.refresh_token/.test(error.message),
+  );
+});
+
 test("Sub2API OpenAI OAuth reads explicit chatgpt_user_id", () => {
   const [account] = parseSub2ApiExport({ accounts: [{ platform: "openai", credentials: {
     access_token: jwt({ exp: 2000000000, chatgpt_account_id: "workspace-shared" }),

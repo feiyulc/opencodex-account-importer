@@ -10,6 +10,65 @@ export class SafeWorkflowError extends Error {
   }
 }
 
+const SAFE_IMPORT_DETAIL_CODES = new Set([
+  "EMPTY_ANTIGRAVITY",
+  "EMPTY_SUB2API",
+  "IDENTITY_MISMATCH",
+  "INVALID_ANTIGRAVITY_ROW",
+  "INVALID_COCKPIT_SHAPE",
+  "INVALID_CODEX_SHAPE",
+  "INVALID_CPA_SHAPE",
+  "INVALID_EXPIRY",
+  "INVALID_FIELD_TYPE",
+  "INVALID_FORMAT",
+  "INVALID_SUB2API_ROW",
+  "MISSING_ACCOUNT_ID",
+  "MISSING_EMAIL",
+  "MISSING_EXPIRY",
+  "MISSING_FIELD",
+  "MISSING_IDENTITY",
+  "NOT_CODEX_FORMAT",
+  "NOT_CPA_CODEX",
+  "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED",
+  "TOKEN_IDENTITY_MISMATCH",
+  "UNKNOWN_FORMAT",
+  "UNKNOWN_SUB2API_PROVIDER",
+  "USER_IDENTITY_MISMATCH",
+]);
+
+function redactFailureDetail(value, forbiddenValues = []) {
+  let result = String(value || "");
+  for (const forbidden of forbiddenValues) {
+    if (typeof forbidden === "string" && forbidden.length > 0) {
+      result = result.replaceAll(forbidden, "<redacted-path>");
+    }
+  }
+  return result
+    .replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "<redacted-email>")
+    .replace(/rt\.[^\s"'`]+/g, "<redacted-refresh-token>")
+    .replace(/eyJ[A-Za-z0-9_-]*\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/g, "<redacted-jwt>")
+    .replace(/\bsk-(?:proj-|svcacct-)?[A-Za-z0-9_-]{20,}\b/g, "<redacted-api-key>")
+    .slice(0, 300);
+}
+
+function safeImportFailureDetail(stderr, forbiddenValues = []) {
+  let report;
+  try {
+    report = JSON.parse(stderr);
+  } catch {
+    return "";
+  }
+  if (!Array.isArray(report?.errors)) return "";
+  const details = [];
+  for (const issue of report.errors) {
+    if (!SAFE_IMPORT_DETAIL_CODES.has(issue?.code) || typeof issue?.error !== "string") continue;
+    const message = redactFailureDetail(issue.error, forbiddenValues).trim();
+    if (message) details.push(`${message} [${issue.code}]`);
+    if (details.length === 2) break;
+  }
+  return [...new Set(details)].join("\n");
+}
+
 function defaultRun(command, args) {
   const result = spawnSync(command, args, {
     encoding: "utf8",
@@ -33,7 +92,10 @@ function parseJson(stdout, code, message) {
 
 function runJson(run, command, args, code, message) {
   const result = run(command, args);
-  if (result.status !== 0) throw new SafeWorkflowError(message, code);
+  if (result.status !== 0) {
+    const detail = safeImportFailureDetail(result.stderr, args);
+    throw new SafeWorkflowError(detail ? `${message}\n原因: ${detail}` : message, code);
+  }
   return parseJson(result.stdout, code, message);
 }
 

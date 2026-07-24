@@ -133,6 +133,39 @@ test("dry-run failure stops before any write", () => {
   assert.equal(calls.length, 1);
 });
 
+test("dry-run reports a whitelisted parser reason without exposing identities or paths", () => {
+  const { options, calls } = fixture();
+  const identity = "private-user@example.invalid";
+  const token = "eyJheader.eyJpayload.signature";
+  options.run = (command, args) => {
+    calls.push({ command, args });
+    return {
+      status: 1,
+      stdout: "",
+      stderr: JSON.stringify({
+        imported: 0,
+        errors: [{
+          file: options.inputPath,
+          code: "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED",
+          error: `Sub2API OpenAI OAuth 缺少 credentials.refresh_token；OpenCodex 无法持久刷新 ${identity} ${token} ${options.inputPath}`,
+        }],
+      }),
+    };
+  };
+
+  assert.throws(
+    () => runMacImportWorkflow(options),
+    (error) => error instanceof SafeWorkflowError
+      && error.code === "DRY_RUN_FAILED"
+      && error.message.includes("credentials.refresh_token")
+      && error.message.includes("SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED")
+      && !error.message.includes(identity)
+      && !error.message.includes(token)
+      && !error.message.includes(options.inputPath),
+  );
+  assert.equal(calls.length, 1);
+});
+
 test("OpenCodex verify failure reports the backup without restarting", () => {
   const { options, calls } = fixture();
   const originalRun = options.run;
