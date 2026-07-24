@@ -70,7 +70,7 @@ test("release builder rejects non-macOS platforms", () => {
   );
 });
 
-test("release runtime copies only package, bin, and src", () => {
+test("release runtime copies only portable workflow dependencies", () => {
   const work = temporaryRoot();
   const runtime = join(work, "runtime");
 
@@ -82,6 +82,9 @@ test("release runtime copies only package, bin, and src", () => {
   assert.equal(existsSync(join(runtime, "test")), false);
   assert.equal(existsSync(join(runtime, ".opencodex")), false);
   assert.equal(existsSync(join(runtime, "docs")), false);
+  assert.equal(existsSync(join(runtime, "bin", "ocx-import-install-macos.mjs")), false);
+  assert.equal(existsSync(join(runtime, "src", "macos-installer.mjs")), false);
+  assert.equal(existsSync(join(runtime, "src", "macos-release-builder.mjs")), false);
 });
 
 test("release safety scan rejects developer paths and credential patterns", () => {

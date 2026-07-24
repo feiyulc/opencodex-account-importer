@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   accessSync,
+  copyFileSync,
   cpSync,
   existsSync,
   lstatSync,
@@ -14,13 +15,24 @@ import {
   constants as fsConstants,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, relative, resolve } from "node:path";
+import { basename, dirname, join, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const APP_NAME = "OpenCodex Account Importer.app";
 const TEMPLATE_NAME = "OpenCodex Account Importer Portable.applescript";
 const RENDERED_TEMPLATE_NAME = "OpenCodex Account Importer.applescript";
-const RUNTIME_ENTRIES = ["package.json", "bin", "src"];
+const RUNTIME_FILES = [
+  "package.json",
+  "bin/ocx-import.mjs",
+  "bin/ocx-import-macos.mjs",
+  "src/account-identity.mjs",
+  "src/parsers.mjs",
+  "src/opencodex-target.mjs",
+  "src/codex-route-config.mjs",
+  "src/codex-route-controller.mjs",
+  "src/macos-route-agent.mjs",
+  "src/macos-workflow.mjs",
+];
 const NORMALIZED_TIME = new Date("2000-01-01T00:00:00.000Z");
 const CREDENTIAL_PATTERNS = [
   /rt\.[A-Za-z0-9_-]{20,}/g,
@@ -54,7 +66,11 @@ export function renderPortableAppleScript(template, { routeEnabled = true } = {}
 }
 
 function requireRegularSource(path) {
-  if (!existsSync(path) || lstatSync(path).isSymbolicLink()) {
+  if (!existsSync(path)) {
+    throw new MacosReleaseError("release runtime 来源缺失或不安全", "RELEASE_SOURCE_INVALID");
+  }
+  const info = lstatSync(path);
+  if (info.isSymbolicLink() || !info.isFile()) {
     throw new MacosReleaseError("release runtime 来源缺失或不安全", "RELEASE_SOURCE_INVALID");
   }
 }
@@ -64,14 +80,12 @@ export function copyReleaseRuntime(sourceRoot, runtimeRoot) {
   const destination = resolve(runtimeRoot);
   rmSync(destination, { recursive: true, force: true });
   mkdirSync(destination, { recursive: true, mode: 0o700 });
-  for (const entry of RUNTIME_ENTRIES) {
-    const from = join(source, entry);
+  for (const file of RUNTIME_FILES) {
+    const from = join(source, file);
+    const to = join(destination, file);
     requireRegularSource(from);
-    cpSync(from, join(destination, entry), {
-      recursive: true,
-      force: true,
-      dereference: false,
-    });
+    mkdirSync(dirname(to), { recursive: true, mode: 0o700 });
+    copyFileSync(from, to);
   }
   for (const required of [
     join(destination, "package.json"),
