@@ -32,7 +32,7 @@ The user wants a macOS-only downloadable application that has been tested locall
 The release build creates:
 
 ```text
-dist/OpenCodex-Account-Importer-macOS-v<version>.app
+dist/OpenCodex Account Importer.app
 dist/OpenCodex-Account-Importer-macOS-v<version>.zip
 dist/OpenCodex-Account-Importer-macOS-v<version>.zip.sha256
 ```
