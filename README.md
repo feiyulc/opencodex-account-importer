@@ -4,7 +4,7 @@
 [![Node.js](https://img.shields.io/badge/Node.js-20%2B-339933?logo=node.js&logoColor=white)](https://nodejs.org/)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-把 Antigravity Tools、Sub2API、CLIProxyAPI（CPA）和 Cockpit Tools 导出的账号 JSON 直接导入 OpenCodex，无需逐个重新进行 OAuth 登录。
+把 Antigravity Tools、Sub2API、CLIProxyAPI（CPA）和 Cockpit Tools 导出的账号 JSON 直接导入 OpenCodex，无需逐个重新进行 OAuth 登录。macOS 用户还可以让 Codex 直接使用本机 OpenCodex 代理，无需先登录 GPT/OpenAI 账号。
 
 工具只在本机读取和写入文件，不上传认证数据，也不会在导入时请求上游 API。写入前会自动备份 OpenCodex 配置。
 
@@ -31,18 +31,36 @@ ocx-import --version
 
 支持 macOS、Windows 和 Linux。
 
+### macOS 一键应用
+
+安装命令行工具后运行：
+
+```bash
+ocx-import-install-macos
+```
+
+安装器会在 `~/Applications` 创建 `OpenCodex Account Importer.app`。双击可选择一个 JSON 文件或文件夹，也可以把 JSON/文件夹拖到应用图标上。应用自动执行 dry-run、正式导入、验证、OpenCodex 重启和本地路由验证。
+
+安装器默认启用以下本地模式：
+
+- Codex 默认连接 `http://127.0.0.1:10100/v1`。
+- 不要求 GPT/OpenAI 登录，不创建虚假账号或 API key。
+- OpenCodex 的 GPT、Grok 和 Gemini 模型继续来自动态模型目录。
+- 原有 `codex_local_access` 等 provider 配置完整保留，可手动切回。
+- macOS LaunchAgent 在登录或配置被 OpenCodex 重写后恢复本地路由。
+
+只安装 Finder 应用、不切换 Codex 路由：
+
+```bash
+ocx-import-install-macos --no-enable-route
+```
+
 ## 交给 Codex / Claude Code
 
 把导出 JSON 文件或文件夹附加到消息中，或者写出它的完整路径，然后将下面整段指令交给 Codex、Claude Code 或其他终端代理：
 
 ```text
-请安装并使用 github:feiyulc/opencodex-account-importer，
-将我在本次消息中附加或指定的 Antigravity Tools、Sub2API、CLIProxyAPI/CPA 或 Cockpit Tools 导出 JSON 正式导入本机 OpenCodex：
-先确认 Node.js 不低于 20，并执行 npm install -g github:feiyulc/opencodex-account-importer；
-单个文件使用 ocx-import --file "<JSON完整路径>" --dry-run，文件夹使用 ocx-import --dir "<文件夹完整路径>" --dry-run；
-校验成功后不要停在预览，也不需要再次询问，立即用相同命令去掉 --dry-run 完成正式导入，最后执行 ocx-import --verify；
-不要打印、上传、复制或提交 token、私钥、邮箱或原始 JSON 内容，只报告识别来源、导入/更新/跳过数量、备份目录和验证结果；
-如果 dry-run 失败，停止写入并只报告脱敏错误。
+请安装并使用 github:feiyulc/opencodex-account-importer，把我附加或指定的 Antigravity Tools、Sub2API、CLIProxyAPI/CPA 或 Cockpit Tools JSON 先 dry-run、再正式导入本机 OpenCodex 并执行 ocx-import --verify；在 macOS 上同时运行 ocx-import-install-macos，使 Codex 默认通过 127.0.0.1:10100 使用 OpenCodex 且无需 GPT/OpenAI 登录，并执行 ocx-import route verify --require-families gpt,grok,gemini；任何步骤失败都停止后续写入，只报告格式、数量、备份和脱敏错误，绝不打印、上传、复制或提交 token、私钥、邮箱、账号 ID 或原始 JSON。
 ```
 
 ## 直接使用
@@ -72,6 +90,27 @@ ocx-import --dir ~/Desktop/account-exports
 | `--allow-partial` | 目录导入时允许写入解析成功的文件；命令仍返回非零状态 |
 | `--verify` | 检查 OpenCodex 目标配置是否可读取 |
 | `--version` | 显示当前版本 |
+
+## Codex 本地免登录路由
+
+账号导入和 Codex 路由是两个独立操作：
+
+- `ocx-import --file/--dir` 把凭证写入 `~/.opencodex` 账号池。
+- `ocx-import route enable` 备份并更新 `~/.codex/config.toml`，让 Codex 使用 OpenCodex 本地代理。
+
+```bash
+ocx-import route enable
+ocx-import route status
+ocx-import route verify --require-families gpt,grok,gemini
+```
+
+关闭本地模式并恢复启用前的默认 provider：
+
+```bash
+ocx-import route disable
+```
+
+免登录模式只允许回环地址。OpenCodex 如果绑定到 `0.0.0.0`、局域网或公网地址，工具会拒绝启用。macOS 自动修复随一键应用安装；Windows/Linux 当前可使用 CLI 切换，但不会安装 macOS LaunchAgent。
 
 自定义 OpenCodex 配置目录：
 
@@ -103,7 +142,7 @@ ocx-import --verify
 ## 兼容性
 
 - Node.js 20 或更高版本。
-- 当前适配基准为 OpenCodex `2.7.35`。
+- 当前适配基准为 OpenCodex `2.7.35` 和 Codex `0.146.0-alpha.3.1`。
 - OpenCodex 的账号文件结构不是稳定公开 API；升级 OpenCodex 后建议先使用 `--dry-run` 和 `--verify`。
 
 ## 升级与卸载

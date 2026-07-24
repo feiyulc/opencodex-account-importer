@@ -11,6 +11,7 @@ CPA 必须是单个根对象：
   "type": "codex",
   "account_id": "account-placeholder",
   "chatgpt_account_id": "account-placeholder",
+  "chatgpt_user_id": "user-placeholder",
   "email": "user@example.com",
   "plan_type": "free",
   "id_token": "id-token-placeholder",
@@ -23,6 +24,8 @@ CPA 必须是单个根对象：
 
 `expired` 缺失时，工具要求 access token JWT 内存在数值型 `exp`。`last_refresh` 不是过期时间。
 
+`chatgpt_account_id` 是 workspace ID；`chatgpt_user_id` 是 workspace 内的用户 ID。Team/K12 多个用户可以共享前者，工具会优先用两者组合识别用户。缺少 user ID 时才使用规范化邮箱作为兼容回退。
+
 ## Cockpit Tools Codex
 
 Cockpit Tools 使用只包含 Codex 对象的根数组。它不是 CPA 单对象，也不是 Sub2API `accounts` envelope：
@@ -32,6 +35,7 @@ Cockpit Tools 使用只包含 Codex 对象的根数组。它不是 CPA 单对象
   {
     "type": "codex",
     "account_id": "account-placeholder",
+    "chatgpt_user_id": "user-placeholder",
     "email": "user@example.com",
     "id_token": "id-token-placeholder",
     "access_token": "access-token-with-exp-placeholder",
@@ -58,6 +62,7 @@ Sub2API 使用 `accounts[].credentials`。OpenAI OAuth 示例：
         "access_token": "access-token-placeholder",
         "refresh_token": "refresh-token-placeholder",
         "chatgpt_account_id": "account-placeholder",
+        "chatgpt_user_id": "user-placeholder",
         "email": "user@example.com",
         "plan_type": "plus"
       }
@@ -65,6 +70,8 @@ Sub2API 使用 `accounts[].credentials`。OpenAI OAuth 示例：
   ]
 }
 ```
+
+同一个 Team/K12 workspace 中的不同 `chatgpt_user_id` 会分别写入 OpenCodex 账号池。显式字段与 access/id token 中受支持的 `chatgpt_user_id` claim 不一致时，整条记录会 fail closed；工具不会使用 `sub` 猜测 OpenAI 用户 ID。
 
 Agent Identity 示例：
 

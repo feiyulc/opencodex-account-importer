@@ -2,6 +2,16 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.3.0 - 2026-07-24
+
+- Preserve distinct Team/K12 users that share one ChatGPT workspace ID.
+- Add strict `chatgpt_user_id` extraction and conflict detection for CPA, Cockpit Tools, and Sub2API.
+- Add deterministic user-aware OpenCodex pool upsert with constrained legacy email migration.
+- Add a guarded macOS Finder application for drag-and-drop or chooser-based imports.
+- Add a loopback-only Codex local provider that uses OpenCodex without GPT/OpenAI login.
+- Add OpenCodex service health checks, config backups, rollback, route verification, and a macOS route-reconciler LaunchAgent.
+- Preserve existing providers such as `codex_local_access` as inactive fallbacks.
+
 ## 0.2.0 - 2026-07-23
 
 - Add strict Cockpit Tools Codex root-array parsing.
