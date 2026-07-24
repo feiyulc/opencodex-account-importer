@@ -35,14 +35,14 @@ ocx-import --version
 
 从 [GitHub Releases](https://github.com/feiyulc/opencodex-account-importer/releases/latest) 下载：
 
-- `OpenCodex-Account-Importer-macOS-v0.4.0.zip`
-- `OpenCodex-Account-Importer-macOS-v0.4.0.zip.sha256`
+- `OpenCodex-Account-Importer-macOS-v0.4.1.zip`
+- `OpenCodex-Account-Importer-macOS-v0.4.1.zip.sha256`
 
 校验下载文件：
 
 ```bash
 cd ~/Downloads
-LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-v0.4.0.zip.sha256
+LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-v0.4.1.zip.sha256
 ```
 
 输出包含 `OK` 后，解压并把 `OpenCodex Account Importer.app` 拖入“应用程序”。应用经过 ad-hoc 签名但未使用 Apple Developer ID 公证；首次打开如被 Gatekeeper 阻止，请在 Finder 中右键应用并选择“打开”。
@@ -52,7 +52,7 @@ LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-v0.4.0.zip.sha256
 双击应用可选择一个 JSON 文件或文件夹，也可以把 JSON/文件夹拖到应用图标上。需要同时安装持久免登录路由时运行：
 
 ```bash
-npm install -g github:feiyulc/opencodex-account-importer@v0.4.0
+npm install -g github:feiyulc/opencodex-account-importer@v0.4.1
 ocx-import route enable
 ocx-import route verify --require-families gpt,grok,gemini
 ```

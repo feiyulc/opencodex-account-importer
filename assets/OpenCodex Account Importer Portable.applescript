@@ -15,10 +15,10 @@ end safeSystemAttribute
 
 on firstExecutable(candidates)
   repeat with candidateValue in candidates
-    set candidatePath to candidateValue as text
+    set candidatePath to contents of candidateValue as text
     if candidatePath is not "" then
       try
-        do shell script "/usr/bin/test -x " & quoted form of candidatePath
+        do shell script "/bin/test -x " & quoted form of candidatePath
         return candidatePath
       end try
     end if
@@ -38,7 +38,7 @@ end loginShellExecutable
 on resolveNodePath()
   set homePath to POSIX path of (path to home folder)
   set overridePath to my safeSystemAttribute("OCX_NODE_PATH")
-  set directPath to my firstExecutable({overridePath, homePath & ".hermes/node/bin/node", homePath & ".volta/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"})
+  set directPath to my firstExecutable({overridePath, homePath & ".local/bin/node", homePath & ".hermes/node/bin/node", homePath & ".volta/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"})
   if directPath is not "" then return directPath
   return my loginShellExecutable("node")
 end resolveNodePath
@@ -89,7 +89,7 @@ on runImport(inputAlias)
   set runnerPath to resourcesPath & "runtime/bin/ocx-import-macos.mjs"
   set cliPath to resourcesPath & "runtime/bin/ocx-import.mjs"
   try
-    do shell script "/usr/bin/test -f " & quoted form of runnerPath & " && /usr/bin/test -f " & quoted form of cliPath
+    do shell script "/bin/test -f " & quoted form of runnerPath & " && /bin/test -f " & quoted form of cliPath
   on error
     display alert "应用不完整" message "未找到应用内置的导入运行时，请重新下载应用。" as critical
     return

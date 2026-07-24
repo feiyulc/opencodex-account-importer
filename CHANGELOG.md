@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.1 - 2026-07-24
+
+- Fix portable macOS app discovery for Node.js installed at `~/.local/bin/node`.
+- Fix AppleScript executable candidate handling when launched from Finder.
+- Use macOS's `/bin/test` path for executable and bundled-runtime checks.
+- Add regression coverage for Finder path discovery and runtime checks.
+
 ## 0.4.0 - 2026-07-24
 
 - Publish a portable macOS Finder application with a bundled importer runtime and no account data.
