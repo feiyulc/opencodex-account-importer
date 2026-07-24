@@ -46,8 +46,11 @@ test("portable script derives runtime and user paths on the current Mac", () => 
   assert.match(script, /path to home folder/);
   assert.match(script, /OCX_NODE_PATH/);
   assert.match(script, /OCX_OPEN_CODEX_PATH/);
+  assert.match(script, /OCX_CODEX_PATH/);
   assert.match(script, /\.hermes\/node\/bin\/node/);
   assert.match(script, /\.local\/bin\/opencodex/);
+  assert.match(script, /\.hermes\/node\/bin\/codex/);
+  assert.match(script, /--codex/);
   assert.doesNotMatch(script, /\/Users\/feiyu|__ROUTE_FLAG__/);
 });
 

@@ -55,6 +55,11 @@ try {
   });
   const checksum = readFileSync(release.checksumPath, "utf8").trim().split(/\s+/)[0];
   assert.equal(checksum, sha256(release.zipPath));
+  const repeated = buildPortableMacosRelease({
+    sourceRoot: repositoryRoot,
+    outputRoot: join(work, "second build output"),
+  });
+  assert.equal(sha256(repeated.zipPath), checksum);
 
   const archiveEntries = run("/usr/bin/unzip", ["-Z1", release.zipPath]);
   assert.match(archiveEntries, /^OpenCodex Account Importer\.app\//m);

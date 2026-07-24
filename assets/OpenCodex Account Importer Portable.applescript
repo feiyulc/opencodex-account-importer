@@ -51,6 +51,14 @@ on resolveOpenCodexPath()
   return my loginShellExecutable("opencodex")
 end resolveOpenCodexPath
 
+on resolveCodexPath()
+  set homePath to POSIX path of (path to home folder)
+  set overridePath to my safeSystemAttribute("OCX_CODEX_PATH")
+  set directPath to my firstExecutable({overridePath, homePath & ".hermes/node/bin/codex", homePath & ".local/bin/codex", "/opt/homebrew/bin/codex", "/usr/local/bin/codex"})
+  if directPath is not "" then return directPath
+  return my loginShellExecutable("codex")
+end resolveCodexPath
+
 on run
   set choice to choose from list {"选择 JSON 文件", "选择文件夹"} with prompt "选择导入来源" default items {"选择 JSON 文件"}
   if choice is false then return
@@ -91,6 +99,8 @@ on runImport(inputAlias)
   set commandText to quoted form of nodePath & " " & quoted form of runnerPath & " --input " & quoted form of inputPath & " --cli " & quoted form of cliPath
   set opencodexPath to my resolveOpenCodexPath()
   if opencodexPath is not "" then set commandText to commandText & " --opencodex " & quoted form of opencodexPath
+  set codexPath to my resolveCodexPath()
+  if codexPath is not "" then set commandText to commandText & " --codex " & quoted form of codexPath
   if routeFlag is not "" then set commandText to commandText & " " & routeFlag
   try
     set safeSummary to do shell script commandText

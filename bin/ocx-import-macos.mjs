@@ -2,7 +2,7 @@
 import { formatMacResult, runMacImportWorkflow } from "../src/macos-workflow.mjs";
 
 function usage() {
-  console.log("用法: ocx-import-macos --input <JSON或文件夹> --cli <ocx-import.mjs> [--opencodex <路径>] [--route]");
+  console.log("用法: ocx-import-macos --input <JSON或文件夹> --cli <ocx-import.mjs> [--opencodex <路径>] [--codex <路径>] [--route]");
 }
 
 function parseArgs(argv) {
@@ -14,7 +14,7 @@ function parseArgs(argv) {
       options.routeEnabled = true;
       continue;
     }
-    if (!["--input", "--cli", "--opencodex"].includes(flag)) {
+    if (!["--input", "--cli", "--opencodex", "--codex"].includes(flag)) {
       throw new Error(`未知参数: ${flag}`);
     }
     const value = argv[index + 1];
@@ -23,6 +23,7 @@ function parseArgs(argv) {
     if (flag === "--input") options.inputPath = value;
     if (flag === "--cli") options.cliPath = value;
     if (flag === "--opencodex") options.opencodexPath = value;
+    if (flag === "--codex") options.codexPath = value;
   }
   if (!options.inputPath || !options.cliPath) throw new Error("必须提供 --input 和 --cli");
   return options;
@@ -39,6 +40,13 @@ try {
 if (options.help) {
   usage();
   process.exit(0);
+}
+
+if (options.opencodexPath) {
+  process.env.OCX_IMPORT_OPENCODEX_EXECUTABLE = options.opencodexPath;
+}
+if (options.codexPath) {
+  process.env.OCX_IMPORT_CODEX_EXECUTABLE = options.codexPath;
 }
 
 try {
