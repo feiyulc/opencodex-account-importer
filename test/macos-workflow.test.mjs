@@ -65,7 +65,7 @@ function fixture({ directory = false, overrides = {} } = {}) {
     if (command === opencodexPath && args[0] === "health") {
       return { status: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
     }
-    if (command === opencodexPath && args[0] === "restart") {
+    if (command === opencodexPath && args[0] === "service") {
       return { status: 0, stdout: "", stderr: "" };
     }
     return { status: 1, stdout: "", stderr: "unexpected command" };
@@ -84,7 +84,7 @@ function fixture({ directory = false, overrides = {} } = {}) {
   };
 }
 
-test("successful file import restarts OpenCodex before route reconciliation", () => {
+test("successful file import reloads the OpenCodex service before route reconciliation", () => {
   const { options, calls } = fixture();
 
   const result = runMacImportWorkflow(options);
@@ -94,7 +94,7 @@ test("successful file import restarts OpenCodex before route reconciliation", ()
     [options.cliPath, "--file", options.inputPath],
     [options.cliPath, "--verify"],
     ["health", "--json"],
-    ["restart"],
+    ["service"],
     ["health", "--json"],
     [options.cliPath, "route", "reconcile"],
     [options.cliPath, "route", "verify"],
@@ -184,7 +184,7 @@ test("OpenCodex verify failure reports the backup without restarting", () => {
   assert.equal(calls.some(({ command }) => command === options.opencodexPath), false);
 });
 
-test("stopped proxy does not restart or claim route verification", () => {
+test("stopped proxy does not reload the service or claim route verification", () => {
   const { options, calls } = fixture();
   const originalRun = options.run;
   options.run = (command, args) => {
@@ -199,16 +199,16 @@ test("stopped proxy does not restart or claim route verification", () => {
 
   assert.equal(result.restart, "not-running");
   assert.equal(result.route, "skipped");
-  assert.equal(calls.some(({ args }) => args[0] === "restart"), false);
+  assert.equal(calls.some(({ args }) => args[0] === "service"), false);
 });
 
-test("restart failure preserves verified import but skips route verification", () => {
+test("service reload failure preserves verified import but skips route verification", () => {
   const { options, calls } = fixture();
   const originalRun = options.run;
   options.run = (command, args) => {
-    if (command === options.opencodexPath && args[0] === "restart") {
+    if (command === options.opencodexPath && args[0] === "service") {
       calls.push({ command, args });
-      return { status: 1, stdout: "", stderr: "restart failed" };
+      return { status: 1, stdout: "", stderr: "service reload failed" };
     }
     return originalRun(command, args);
   };
@@ -221,7 +221,7 @@ test("restart failure preserves verified import but skips route verification", (
   assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
 });
 
-test("an unhealthy proxy after restart never reaches route reconciliation", () => {
+test("an unhealthy proxy after service reload never reaches route reconciliation", () => {
   const { options, calls } = fixture({ overrides: {
     healthAttempts: 2,
     healthIntervalMs: 0,

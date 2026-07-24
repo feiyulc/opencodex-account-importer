@@ -91,6 +91,8 @@ export function defaultRouteOptions(overrides = {}) {
     now: () => new Date(),
     healthAttempts: 20,
     healthIntervalMs: 250,
+    configAttempts: 20,
+    configIntervalMs: 250,
     ...overrides,
   };
 }
@@ -149,12 +151,14 @@ function configCheckOk(doctor) {
   return doctor?.report?.checks?.["config.load"]?.status === "ok";
 }
 
-async function requireValidCodexConfig(options) {
-  const doctor = await runDoctor(options);
-  if (!configCheckOk(doctor)) {
-    throw new CodexRouteControllerError("Codex 当前配置无法解析", "CODEX_CONFIG_INVALID");
+async function requireValidCodexConfig(options, { attempts = 1, intervalMs = 0 } = {}) {
+  const totalAttempts = Math.max(1, Number.isInteger(attempts) ? attempts : 1);
+  for (let attempt = 0; attempt < totalAttempts; attempt += 1) {
+    const doctor = await runDoctor(options);
+    if (configCheckOk(doctor)) return doctor;
+    if (attempt + 1 < totalAttempts) await options.sleep(intervalMs);
   }
-  return doctor;
+  throw new CodexRouteControllerError("Codex 当前配置无法解析", "CODEX_CONFIG_INVALID");
 }
 
 function requireCatalogReference(content, options) {
@@ -337,7 +341,10 @@ async function reconcileRoute(options) {
   if (!state) {
     throw new CodexRouteControllerError("本地路由尚未启用", "ROUTE_NOT_ENABLED");
   }
-  await requireValidCodexConfig(options);
+  await requireValidCodexConfig(options, {
+    attempts: options.configAttempts,
+    intervalMs: options.configIntervalMs,
+  });
   const endpoint = opencodexEndpoint(options);
   const baseUrl = providerBaseUrl(endpoint);
   const original = readFileSync(options.codexConfigPath, "utf8");

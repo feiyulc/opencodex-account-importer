@@ -59,7 +59,13 @@ function resolvedOptions(raw = {}) {
   };
 }
 
-export function buildRouteAgentPlist({ nodePath, cliPath, codexConfigPath, logPath }) {
+export function buildRouteAgentPlist({
+  nodePath,
+  cliPath,
+  codexExecutable,
+  codexConfigPath,
+  logPath,
+}) {
   const args = [nodePath, cliPath, "route", "reconcile"]
     .map((value) => `    <string>${xml(value)}</string>`)
     .join("\n");
@@ -75,6 +81,11 @@ ${args}
   </array>
   <key>RunAtLoad</key>
   <true/>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>OCX_IMPORT_CODEX_EXECUTABLE</key>
+    <string>${xml(codexExecutable)}</string>
+  </dict>
   <key>WatchPaths</key>
   <array>
     <string>${xml(codexConfigPath)}</string>
@@ -102,7 +113,7 @@ function atomicWrite(path, content) {
 export function installRouteAgent(rawOptions = {}) {
   const options = resolvedOptions(rawOptions);
   assertMacos(options.platform);
-  if (!options.nodePath || !options.cliPath || !options.codexConfigPath) {
+  if (!options.nodePath || !options.cliPath || !options.codexExecutable || !options.codexConfigPath) {
     throw new MacosRouteAgentError("LaunchAgent 路径参数不完整", "ROUTE_AGENT_ARGUMENTS_INVALID");
   }
   mkdirSync(dirname(options.logPath), { recursive: true, mode: 0o700 });

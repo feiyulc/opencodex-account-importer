@@ -2,6 +2,12 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.3 - 2026-07-24
+
+- Keep OpenCodex under its macOS launchd service after application imports instead of starting a detached proxy.
+- Retry route reconciliation while Codex/OpenCodex is atomically rewriting `config.toml`.
+- Preserve no-login local routing across OpenCodex service restarts and macOS login startup.
+
 ## 0.4.2 - 2026-07-24
 
 - Show allowlisted, redacted parser details in the macOS application when validation fails.

@@ -305,6 +305,31 @@ test("reconcile refuses a Codex config that fails doctor validation", async () =
   assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
 });
 
+test("reconcile retries while Codex config is in a transient rewrite state", async () => {
+  const options = fixtureOptions({ configAttempts: 3, configIntervalMs: 1 });
+  await createRouteController(options).enable();
+  let doctorCalls = 0;
+  let sleepCalls = 0;
+  options.run = async (command, args) => {
+    if (command === "codex" && args.includes("doctor")) {
+      doctorCalls += 1;
+      return {
+        status: 0,
+        stdout: doctorReport({ configOk: doctorCalls >= 3 }),
+        stderr: "",
+      };
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  };
+  options.sleep = async () => { sleepCalls += 1; };
+
+  const result = await createRouteController(options).reconcile();
+
+  assert.equal(result.ok, true);
+  assert.equal(doctorCalls, 3);
+  assert.equal(sleepCalls, 2);
+});
+
 test("disable refuses a Codex config that fails doctor validation", async () => {
   const options = fixtureOptions();
   await createRouteController(options).enable();

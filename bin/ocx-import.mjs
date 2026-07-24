@@ -115,6 +115,7 @@ async function runRouteCommand(argv) {
       const agent = installRouteAgent({
         nodePath: process.execPath,
         cliPath: fileURLToPath(import.meta.url),
+        codexExecutable: effective.codexExecutable,
         codexConfigPath: effective.codexConfigPath,
       });
       report = { ...report, routeAgent: agent.active };

@@ -143,8 +143,8 @@ function tryProxyReload(options, result) {
   if (!options.opencodexPath) return { ...result, restart: "unavailable", route: "skipped" };
   if (!proxyHealthy(options)) return { ...result, restart: "not-running", route: "skipped" };
 
-  const restart = options.run(options.opencodexPath, ["restart"]);
-  if (restart.status !== 0) return { ...result, restart: "failed", route: "skipped" };
+  const reload = options.run(options.opencodexPath, ["service"]);
+  if (reload.status !== 0) return { ...result, restart: "failed", route: "skipped" };
   if (!waitForProxyHealth(options)) return { ...result, restart: "failed", route: "skipped" };
   if (!options.routeEnabled) return { ...result, restart: "restarted", route: "disabled" };
 
@@ -154,14 +154,14 @@ function tryProxyReload(options, result) {
       options.nodePath,
       [options.cliPath, "route", "reconcile"],
       "ROUTE_RECONCILE_FAILED",
-      "OpenCodex 已重启，但本地路由恢复失败",
+      "OpenCodex 服务已重载，但本地路由恢复失败",
     );
     const routeReport = runJson(
       options.run,
       options.nodePath,
       [options.cliPath, "route", "verify"],
       "ROUTE_VERIFY_FAILED",
-      "OpenCodex 已重启，但本地路由验证失败",
+      "OpenCodex 服务已重载，但本地路由验证失败",
     );
     return {
       ...result,
@@ -229,9 +229,9 @@ export function runMacImportWorkflow(rawOptions) {
   return tryProxyReload(options, result);
 }
 
-function restartLabel(value) {
+function reloadLabel(value) {
   return {
-    restarted: "已重启",
+    restarted: "已重载",
     failed: "失败（账号导入已验证）",
     "not-running": "未运行",
     unavailable: "不可用",
@@ -259,7 +259,7 @@ export function formatMacResult(result) {
     `来源格式: ${(result.formats || []).join(", ") || "未知"}`,
     `备份: ${result.backupPath || "未生成"}`,
     `OpenCodex 验证: ${result.verified ? "通过" : "未通过"}`,
-    `代理重启: ${restartLabel(result.restart)}`,
+    `代理服务: ${reloadLabel(result.restart)}`,
     `路由: ${routeLabel(result.route)}`,
     `模型族: ${familyText}`,
   ].join("\n");
