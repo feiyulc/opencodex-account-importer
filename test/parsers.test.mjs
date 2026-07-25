@@ -30,6 +30,146 @@ test("CPA account_id 与 chatgpt_account_id 不一致时拒绝", () => {
   }), { code: "IDENTITY_MISMATCH" });
 });
 
+test("CPA 缺少顶层 account_id 时从一致的令牌 claim 派生", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex",
+    email: "derived@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct-derived" },
+    }),
+    id_token: jwt({
+      "https://api.openai.com/auth": { chatgpt_account_id: "acct-derived" },
+    }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }, "cpa-with-token-identity.json");
+
+  assert.equal(account.accountId, "acct-derived");
+  assert.equal(account.sourceFormat, "cliproxyapi-codex");
+});
+
+test("CPA 新版令牌从一致的 poid 和默认 organization 派生身份", () => {
+  const account = parseCpaCodexAuthFile({
+    type: "codex",
+    email: "modern@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": {
+        poid: "org-modern",
+        user_id: "user-modern",
+      },
+    }),
+    id_token: jwt({
+      "https://api.openai.com/auth": {
+        organizations: [{ id: "org-modern", is_default: true }],
+        user_id: "user-modern",
+      },
+    }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }, "modern-cpa.json");
+
+  assert.equal(account.accountId, "org-modern");
+  assert.equal(account.userId, "user-modern");
+});
+
+test("CPA 新版令牌只有单边组织证据时拒绝派生", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex",
+    email: "one-sided@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": { poid: "org-one-sided" },
+    }),
+    id_token: jwt({ "https://api.openai.com/auth": {} }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }), { code: "MISSING_FIELD" });
+});
+
+test("CPA 新版令牌没有默认 organization 标记时拒绝派生", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex",
+    email: "no-default@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": { poid: "org-no-default" },
+    }),
+    id_token: jwt({
+      "https://api.openai.com/auth": {
+        organizations: [{ id: "org-no-default", is_default: false }],
+      },
+    }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }), { code: "MISSING_FIELD" });
+});
+
+test("CPA 新版令牌存在冲突的默认 organization 时拒绝派生", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex",
+    email: "conflicting-defaults@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": { poid: "org-a" },
+    }),
+    id_token: jwt({
+      organizations: [{ id: "org-b", is_default: true }],
+      "https://api.openai.com/auth": {
+        organizations: [
+          { id: "org-a", is_default: true },
+          { id: "org-b", is_default: true },
+        ],
+      },
+    }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }), { code: "TOKEN_IDENTITY_MISMATCH" });
+});
+
+test("CPA 新版令牌存在多个相同默认 organization 时也拒绝派生", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex",
+    email: "duplicate-defaults@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": { poid: "org-a" },
+    }),
+    id_token: jwt({
+      "https://api.openai.com/auth": {
+        organizations: [
+          { id: "org-a", is_default: true },
+          { id: "org-a", is_default: true },
+        ],
+      },
+    }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }), { code: "TOKEN_IDENTITY_MISMATCH" });
+});
+
+test("CPA 新版令牌的默认 organization 条目缺少 ID 时拒绝派生", () => {
+  assert.throws(() => parseCpaCodexAuthFile({
+    type: "codex",
+    email: "invalid-default@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": { poid: "org-a" },
+    }),
+    id_token: jwt({
+      "https://api.openai.com/auth": {
+        organizations: [
+          { is_default: true },
+          { id: "org-a", is_default: true },
+        ],
+      },
+    }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }), { code: "TOKEN_IDENTITY_MISMATCH" });
+});
+
 test("非 codex type 不会被当作 CPA", () => {
   assert.throws(() => parseCpaCodexAuthFile({ type: "openai", account_id: "a", access_token: "a.b.c", refresh_token: "r" }), { code: "NOT_CPA_CODEX" });
   assert.throws(() => parseCpaCodexAuthFile({ type: "Codex", account_id: "a", access_token: "a.b.c", refresh_token: "r" }), { code: "NOT_CPA_CODEX" });
@@ -48,6 +188,24 @@ test("Cockpit Tools Codex 根数组独立识别", () => {
   assert.equal(account.sourceFormat, "cockpit-tools-codex");
   assert.equal(account.accountId, "cockpit-acct-1");
   assert.equal(account.expiresAtSource, "cpa.expired");
+});
+
+test("Cockpit Tools 不继承 CPA 的 poid organization fallback", () => {
+  assert.throws(() => parseCockpitTools([{
+    type: "codex",
+    email: "cockpit-modern@example.invalid",
+    access_token: jwt({
+      exp: 2000000000,
+      "https://api.openai.com/auth": { poid: "org-cockpit" },
+    }),
+    id_token: jwt({
+      "https://api.openai.com/auth": {
+        organizations: [{ id: "org-cockpit", is_default: true }],
+      },
+    }),
+    refresh_token: "refresh-placeholder",
+    expired: "2030-01-01T00:00:00.000Z",
+  }]), { code: "MISSING_FIELD" });
 });
 
 test("Cockpit Tools 混合数组 fail closed，CPA accounts 包装也拒绝", () => {
@@ -95,6 +253,25 @@ test("Sub2API envelope 支持 GPT OAuth，不要求 CPA 顶层 type", () => {
   } }] }, "sub2api.json");
   assert.equal(account.sourceFormat, "sub2api-openai-oauth");
   assert.equal(account.accountId, "acct-2");
+});
+
+test("Sub2API 不继承 CPA 的 poid organization fallback", () => {
+  assert.throws(() => parseSub2ApiExport({ accounts: [{
+    platform: "openai",
+    credentials: {
+      access_token: jwt({
+        exp: 2000000000,
+        "https://api.openai.com/auth": { poid: "org-sub2api" },
+      }),
+      id_token: jwt({
+        "https://api.openai.com/auth": {
+          organizations: [{ id: "org-sub2api", is_default: true }],
+        },
+      }),
+      refresh_token: "refresh-placeholder",
+      email: "sub2api@example.invalid",
+    },
+  }] }), { code: "MISSING_ACCOUNT_ID" });
 });
 
 test("Sub2API access-only OpenAI OAuth reports that OpenCodex needs a refresh token", () => {

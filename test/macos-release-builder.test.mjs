@@ -1,7 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  accessSync,
+  chmodSync,
+  constants as fsConstants,
+  copyFileSync,
   existsSync,
+  lstatSync,
+  mkdirSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -13,8 +19,10 @@ import { fileURLToPath } from "node:url";
 import {
   buildPortableMacosRelease,
   copyReleaseRuntime,
+  macosReleaseArchiveName,
   renderPortableAppleScript,
   scanReleaseTree,
+  validateNodeRuntimeSource,
 } from "../src/macos-release-builder.mjs";
 
 const repositoryRoot = dirname(dirname(fileURLToPath(import.meta.url)));
@@ -58,6 +66,17 @@ test("portable script derives runtime and user paths on the current Mac", () => 
   assert.doesNotMatch(script, /\/Users\/feiyu|__ROUTE_FLAG__/);
 });
 
+test("portable script prefers the bundled Node runtime", () => {
+  const template = readFileSync(templatePath, "utf8");
+  const script = renderPortableAppleScript(template, { routeEnabled: true });
+
+  assert.match(script, /runtime\/node\/bin\/node/);
+  assert.ok(
+    script.indexOf("runtime/node/bin/node") < script.indexOf("OCX_NODE_PATH"),
+    "bundled Node must be checked before every external override",
+  );
+});
+
 test("portable script keeps Finder selection and drag handlers", () => {
   const template = readFileSync(templatePath, "utf8");
   const script = renderPortableAppleScript(template, { routeEnabled: true });
@@ -74,6 +93,17 @@ test("release builder rejects non-macOS platforms", () => {
   assert.throws(
     () => buildPortableMacosRelease({ platform: "win32", sourceRoot: repositoryRoot }),
     { code: "MACOS_REQUIRED" },
+  );
+});
+
+test("release artifact name declares its CPU architecture", () => {
+  assert.equal(
+    macosReleaseArchiveName("0.4.4", "arm64"),
+    "OpenCodex-Account-Importer-macOS-arm64-v0.4.4.zip",
+  );
+  assert.equal(
+    macosReleaseArchiveName("0.4.4", "x64"),
+    "OpenCodex-Account-Importer-macOS-x64-v0.4.4.zip",
   );
 });
 
@@ -94,6 +124,70 @@ test("release runtime copies only portable workflow dependencies", () => {
   assert.equal(existsSync(join(runtime, "src", "macos-release-builder.mjs")), false);
 });
 
+test("release runtime embeds a real executable Node binary", () => {
+  const work = temporaryRoot();
+  const runtime = join(work, "runtime");
+
+  copyReleaseRuntime(repositoryRoot, runtime, { nodeExecutable: process.execPath });
+
+  const bundledNode = join(runtime, "node", "bin", "node");
+  assert.equal(existsSync(bundledNode), true);
+  assert.equal(lstatSync(bundledNode).isSymbolicLink(), false);
+  accessSync(bundledNode, fsConstants.X_OK);
+});
+
+test("Node runtime validation requires Node 20+, matching architecture, and system dylibs", () => {
+  const runFor = ({
+    version = "v22.22.2",
+    fileArch = "arm64",
+    fileOutput,
+    dylib = "/usr/lib/libSystem.B.dylib",
+  } = {}) => (
+    (command, args) => {
+      if (command === process.execPath) return { status: 0, stdout: `${version}\n`, stderr: "" };
+      if (command === "/usr/bin/file") {
+        const stdout = args?.[0] === "-b"
+          ? `Mach-O 64-bit executable ${fileArch}\n`
+          : fileOutput || `node: Mach-O 64-bit executable ${fileArch}\n`;
+        return { status: 0, stdout, stderr: "" };
+      }
+      if (command === "/usr/bin/otool") return { status: 0, stdout: `node:\n\t${dylib} (compatibility version 1.0.0, current version 1.0.0)\n`, stderr: "" };
+      return { status: 1, stdout: "", stderr: "unexpected command" };
+    }
+  );
+
+  assert.deepEqual(
+    validateNodeRuntimeSource(process.execPath, { architecture: "arm64", run: runFor() }),
+    { version: "22.22.2", architecture: "arm64" },
+  );
+  assert.throws(
+    () => validateNodeRuntimeSource(process.execPath, { architecture: "arm64", run: runFor({ version: "v18.20.0" }) }),
+    { code: "NODE_RUNTIME_INVALID" },
+  );
+  assert.throws(
+    () => validateNodeRuntimeSource(process.execPath, { architecture: "arm64", run: runFor({ fileArch: "x86_64" }) }),
+    { code: "NODE_RUNTIME_INVALID" },
+  );
+  assert.throws(
+    () => validateNodeRuntimeSource(process.execPath, { architecture: "arm64", run: runFor({ dylib: "/opt/homebrew/opt/icu4c/lib/libicu.dylib" }) }),
+    { code: "NODE_RUNTIME_INVALID" },
+  );
+  assert.throws(
+    () => validateNodeRuntimeSource(process.execPath, {
+      architecture: "x64",
+      run: runFor({ fileOutput: "/tmp/x86_64/node: Mach-O 64-bit executable arm64\n" }),
+    }),
+    { code: "NODE_RUNTIME_INVALID" },
+  );
+  assert.throws(
+    () => validateNodeRuntimeSource(process.execPath, {
+      architecture: "arm64",
+      run: runFor({ dylib: "/usr/lib/../../opt/homebrew/lib/libicu.dylib" }),
+    }),
+    { code: "NODE_RUNTIME_INVALID" },
+  );
+});
+
 test("release safety scan rejects developer paths and credential patterns", () => {
   const pathRoot = temporaryRoot();
   writeFileSync(join(pathRoot, "unsafe.txt"), "/Users/feiyu/private");
@@ -108,4 +202,49 @@ test("release safety scan rejects developer paths and credential patterns", () =
     () => scanReleaseTree(tokenRoot),
     { code: "RELEASE_CONTENT_UNSAFE" },
   );
+});
+
+test("release safety scan accepts the bundled signed-runtime binary", () => {
+  const root = temporaryRoot();
+  const bundledNode = join(root, "runtime", "node", "bin", "node");
+  mkdirSync(join(root, "runtime", "node", "bin"), { recursive: true });
+  copyFileSync(process.execPath, bundledNode);
+  chmodSync(bundledNode, 0o755);
+
+  assert.deepEqual(scanReleaseTree(root, { forbiddenPaths: [repositoryRoot] }), { ok: true });
+});
+
+test("release safety scan does not exempt unrelated Mach-O files", () => {
+  const root = temporaryRoot();
+  const binary = Buffer.concat([
+    Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
+    Buffer.from(`rt.${"B".repeat(40)}`),
+  ]);
+  writeFileSync(join(root, "untrusted-tool"), binary);
+
+  assert.throws(() => scanReleaseTree(root), { code: "RELEASE_CONTENT_UNSAFE" });
+});
+
+test("release safety scan rejects credentials embedded in the bundled Node path", () => {
+  const root = temporaryRoot();
+  const bundledNode = join(root, "runtime", "node", "bin", "node");
+  mkdirSync(join(root, "runtime", "node", "bin"), { recursive: true });
+  writeFileSync(bundledNode, Buffer.concat([
+    Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
+    Buffer.from(`safe-prefix rt.${"C".repeat(40)} safe-suffix`),
+  ]));
+
+  assert.throws(() => scanReleaseTree(root), { code: "RELEASE_CONTENT_UNSAFE" });
+});
+
+test("release safety scan grants the Node exemption only at the exact bundled path", () => {
+  const root = temporaryRoot();
+  const fakeBundledNode = join(root, "evil", "runtime", "node", "bin", "node");
+  mkdirSync(dirname(fakeBundledNode), { recursive: true });
+  writeFileSync(fakeBundledNode, Buffer.concat([
+    Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
+    Buffer.from("__UNREPLACED_PLACEHOLDER__"),
+  ]));
+
+  assert.throws(() => scanReleaseTree(root), { code: "RELEASE_CONTENT_UNSAFE" });
 });

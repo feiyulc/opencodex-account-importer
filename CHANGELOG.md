@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.4 - 2026-07-25
+
+- Bundle an ARM64 Node.js runtime inside the macOS application so Finder imports do not depend on the user's shell environment.
+- Accept CPA/Cockpit Codex exports that omit top-level `account_id` when matching JWT `chatgpt_account_id` claims prove the identity.
+- Support newer CPA tokens only when access-token `poid` matches the id-token's single organization explicitly marked as default; reject one-sided, duplicate, ambiguous, or conflicting evidence.
+- Read namespaced `user_id` for stable account identity while keeping the organization fallback isolated to CPA parsing.
+- Label macOS release assets with their CPU architecture and tighten Mach-O safety-scan exemptions to the bundled Node path only.
+
 ## 0.4.3 - 2026-07-24
 
 - Keep OpenCodex under its macOS launchd service after application imports instead of starting a detached proxy.
