@@ -97,15 +97,19 @@ try {
   const inputPath = join(work, "account.json");
   const targetRoot = join(work, "isolated opencodex");
   const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
-  const accessToken = `${encode({ alg: "none" })}.${encode({ exp: 2000000000 })}.signature`;
+  const accessToken = `${encode({ alg: "none" })}.${encode({ exp: 2000000000, chatgpt_account_id: "workspace-release-smoke" })}.signature`;
   const placeholderEmail = "release-smoke@example.invalid";
-  const placeholderRefresh = "refresh-release-smoke-placeholder";
   writeFileSync(inputPath, JSON.stringify({
-    type: "codex",
-    account_id: "workspace-release-smoke",
-    email: placeholderEmail,
-    access_token: accessToken,
-    refresh_token: placeholderRefresh,
+    accounts: [{
+      platform: "openai",
+      type: "oauth",
+      credentials: {
+        access_token: accessToken,
+        chatgpt_account_id: "workspace-release-smoke",
+        chatgpt_user_id: "user-release-smoke",
+        email: placeholderEmail,
+      },
+    }],
   }));
 
   run(bundledNode, ["--version"], {
@@ -128,11 +132,10 @@ try {
   });
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /导入账号: 1/);
+  assert.match(result.stdout, /短期账号: 1/);
   assert.match(result.stdout, /OpenCodex 验证: 通过/);
   assert.equal(result.stdout.includes(placeholderEmail), false);
-  assert.equal(result.stdout.includes(placeholderRefresh), false);
   assert.equal(result.stderr.includes(placeholderEmail), false);
-  assert.equal(result.stderr.includes(placeholderRefresh), false);
   run(bundledNode, [join(runtime, "bin", "ocx-import.mjs"), "--verify"], {
     env: { ...process.env, PATH: "/usr/bin:/bin", OPENCODEX_HOME: targetRoot },
   });

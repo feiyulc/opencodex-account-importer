@@ -31,6 +31,100 @@ test("CPA OAuth is written to Codex pool and verifies without exposing token in 
   assert.equal(JSON.stringify(result).includes("access-placeholder"), false);
 });
 
+test("fresh access-only Sub2API accounts are stored as non-refreshable credentials", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-access-only-"));
+  const account = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "sub2api-openai-oauth",
+    accountId: "acct-access-only",
+    userId: "user-access-only",
+    email: "access-only@example.invalid",
+    accessToken: "access-only-placeholder",
+    refreshToken: "",
+    refreshable: false,
+    expiresAt: Date.now() + 3_600_000,
+  };
+
+  const result = applyAccountsToOpenCodex(root, [account]);
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const store = JSON.parse(readFileSync(join(root, "codex-accounts.json"), "utf8"));
+  const record = store[config.codexAccounts[0].id];
+
+  assert.equal(record.credential.refreshToken, "");
+  assert.equal(
+    record.refreshGrantFingerprint,
+    createHash("sha256").update(`codex-access-only:${config.codexAccounts[0].id}`).digest("hex"),
+  );
+  assert.equal(result.imported[0].refreshable, false);
+  assert.equal(verifyOpenCodex(root).ok, true);
+});
+
+test("an access-only re-import never downgrades an existing refreshable account", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-no-downgrade-"));
+  const base = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "sub2api-openai-oauth",
+    accountId: "acct-no-downgrade",
+    userId: "user-no-downgrade",
+    email: "no-downgrade@example.invalid",
+    expiresAt: Date.now() + 3_600_000,
+  };
+  applyAccountsToOpenCodex(root, [{
+    ...base,
+    accessToken: "access-with-refresh",
+    refreshToken: "refresh-preserved",
+    refreshable: true,
+  }]);
+
+  const result = applyAccountsToOpenCodex(root, [{
+    ...base,
+    accessToken: "access-only-newer",
+    refreshToken: "",
+    refreshable: false,
+  }]);
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const record = JSON.parse(readFileSync(join(root, "codex-accounts.json"), "utf8"))[config.codexAccounts[0].id];
+
+  assert.equal(record.credential.accessToken, "access-only-newer");
+  assert.equal(record.credential.refreshToken, "refresh-preserved");
+  assert.equal(
+    record.refreshGrantFingerprint,
+    createHash("sha256").update("codex-refresh-grant:refresh-preserved").digest("hex"),
+  );
+  assert.notEqual(result.imported[0].refreshable, false);
+});
+
+test("verify rejects an access-only record without its independent fingerprint", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-access-only-fingerprint-"));
+  applyAccountsToOpenCodex(root, [{
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "sub2api-openai-oauth",
+    accountId: "acct-access-only-fingerprint",
+    userId: "user-access-only-fingerprint",
+    email: "access-only-fingerprint@example.invalid",
+    accessToken: "access-only-fingerprint-placeholder",
+    refreshToken: "",
+    refreshable: false,
+    expiresAt: Date.now() + 3_600_000,
+  }]);
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const storePath = join(root, "codex-accounts.json");
+  const store = JSON.parse(readFileSync(storePath, "utf8"));
+  const id = config.codexAccounts[0].id;
+  store[id].refreshGrantFingerprint = createHash("sha256")
+    .update("codex-refresh-grant:")
+    .digest("hex");
+  writeFileSync(storePath, `${JSON.stringify(store)}\n`);
+
+  const report = verifyOpenCodex(root);
+
+  assert.equal(report.ok, false);
+  assert.match(report.issues.join("\n"), /access-only.*fingerprint/i);
+});
+
 test("Cockpit Tools Codex account is written to OpenCodex pool", () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-import-test-"));
   const [account] = detectAndParse([{

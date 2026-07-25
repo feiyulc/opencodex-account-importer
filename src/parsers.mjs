@@ -283,11 +283,20 @@ function parseSub2ApiRow(row, source) {
   if (platform.includes("openai") || platform.includes("gpt")) {
     const accessToken = nonEmpty(credentials.access_token, "credentials.access_token");
     const refreshToken = text(credentials.refresh_token);
+    const meta = jwtMetadata(accessToken);
     if (!refreshToken) {
-      throw new ImportFormatError(
-        "Sub2API OpenAI OAuth 缺少 credentials.refresh_token；OpenCodex 账号池无法在 access token 过期后刷新，请从 Sub2API 导出包含 refresh_token 的完整 OAuth 账号",
-        "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED",
-      );
+      if (!meta.expiresAt) {
+        throw new ImportFormatError(
+          "Sub2API OpenAI OAuth 缺少 credentials.refresh_token，且 access token 没有可验证的 JWT exp 到期时间",
+          "SUB2API_OPENAI_ACCESS_TOKEN_EXPIRY_REQUIRED",
+        );
+      }
+      if (meta.expiresAt <= Date.now() + 60_000) {
+        throw new ImportFormatError(
+          "Sub2API OpenAI OAuth 缺少 credentials.refresh_token，且 access token 已过期或即将过期",
+          "SUB2API_OPENAI_ACCESS_TOKEN_EXPIRED",
+        );
+      }
     }
     const idToken = text(credentials.id_token);
     const accountId = resolveAccountId(
@@ -297,7 +306,6 @@ function parseSub2ApiRow(row, source) {
       "Sub2API OpenAI OAuth",
     );
     if (!accountId) throw new ImportFormatError("Sub2API OpenAI OAuth 缺少账号 ID", "MISSING_ACCOUNT_ID");
-    const meta = jwtMetadata(accessToken);
     const email = text(credentials.email) || text(row.email) || meta.email || jwtMetadata(idToken).email;
     if (!email) throw new ImportFormatError("Sub2API OpenAI OAuth 缺少 email", "MISSING_EMAIL");
     return {
@@ -311,6 +319,7 @@ function parseSub2ApiRow(row, source) {
       plan: text(credentials.chatgpt_plan_type) || text(credentials.plan_type) || text(row.plan_type),
       accessToken,
       refreshToken,
+      refreshable: Boolean(refreshToken),
       expiresAt: meta.expiresAt,
       expiresAtSource: meta.expiresAt ? "access_token.jwt.exp" : "missing",
     };
@@ -403,6 +412,7 @@ export function redactAccount(account) {
     plan: account.plan,
     expiresAt: account.expiresAt || null,
     expiresAtSource: account.expiresAtSource,
+    ...(account.refreshable === false ? { refreshable: false } : {}),
     fingerprint: stableFingerprint(account),
   };
 }

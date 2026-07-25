@@ -274,9 +274,8 @@ test("Sub2API 不继承 CPA 的 poid organization fallback", () => {
   }] }), { code: "MISSING_ACCOUNT_ID" });
 });
 
-test("Sub2API access-only OpenAI OAuth reports that OpenCodex needs a refresh token", () => {
-  assert.throws(
-    () => parseSub2ApiExport({ accounts: [{
+test("Sub2API access-only OpenAI OAuth remains importable until its access token expires", () => {
+  const [account] = parseSub2ApiExport({ accounts: [{
       platform: "openai",
       type: "oauth",
       credentials: {
@@ -285,11 +284,35 @@ test("Sub2API access-only OpenAI OAuth reports that OpenCodex needs a refresh to
         chatgpt_user_id: "user-access-only",
         email: "access-only@example.invalid",
       },
-    }] }),
-    (error) => error.code === "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED"
-      && /OpenCodex/.test(error.message)
-      && /credentials\.refresh_token/.test(error.message),
-  );
+    }] });
+
+  assert.equal(account.refreshToken, "");
+  assert.equal(account.refreshable, false);
+  assert.equal(account.expiresAt, 2000000000000);
+});
+
+test("Sub2API access-only OpenAI OAuth rejects a token without a JWT expiry", () => {
+  assert.throws(() => parseSub2ApiExport({ accounts: [{
+    platform: "openai",
+    type: "oauth",
+    credentials: {
+      access_token: "opaque-access-token",
+      chatgpt_account_id: "acct-access-only",
+      email: "access-only@example.invalid",
+    },
+  }] }), { code: "SUB2API_OPENAI_ACCESS_TOKEN_EXPIRY_REQUIRED" });
+});
+
+test("Sub2API access-only OpenAI OAuth rejects an expired access token", () => {
+  assert.throws(() => parseSub2ApiExport({ accounts: [{
+    platform: "openai",
+    type: "oauth",
+    credentials: {
+      access_token: jwt({ exp: 1, chatgpt_account_id: "acct-access-only" }),
+      chatgpt_account_id: "acct-access-only",
+      email: "access-only@example.invalid",
+    },
+  }] }), { code: "SUB2API_OPENAI_ACCESS_TOKEN_EXPIRED" });
 });
 
 test("Sub2API OpenAI OAuth reads explicit chatgpt_user_id", () => {

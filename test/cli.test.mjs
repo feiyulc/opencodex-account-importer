@@ -145,3 +145,23 @@ test("dry-run eliminates an exact duplicate Team row", () => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).imported.length, 1);
 });
+
+test("dry-run accepts a fresh access-only Sub2API OpenAI account", () => {
+  const fixture = importFixture([{
+    platform: "openai",
+    type: "oauth",
+    credentials: {
+      access_token: jwt({ exp: 2000000000, chatgpt_account_id: "workspace-access-only" }),
+      chatgpt_account_id: "workspace-access-only",
+      chatgpt_user_id: "user-access-only",
+      email: "access-only@example.invalid",
+    },
+  }]);
+
+  const result = runCli(["--file", fixture.file, "--dry-run"], fixture.env);
+
+  assert.equal(result.status, 0, result.stderr);
+  const report = JSON.parse(result.stdout);
+  assert.equal(report.imported.length, 1);
+  assert.equal(report.imported[0].refreshable, false);
+});

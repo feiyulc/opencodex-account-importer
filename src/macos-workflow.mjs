@@ -29,6 +29,8 @@ const SAFE_IMPORT_DETAIL_CODES = new Set([
   "MISSING_IDENTITY",
   "NOT_CODEX_FORMAT",
   "NOT_CPA_CODEX",
+  "SUB2API_OPENAI_ACCESS_TOKEN_EXPIRED",
+  "SUB2API_OPENAI_ACCESS_TOKEN_EXPIRY_REQUIRED",
   "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED",
   "TOKEN_IDENTITY_MISMATCH",
   "UNKNOWN_FORMAT",
@@ -139,6 +141,12 @@ function sourceFormats(report) {
   )].sort();
 }
 
+function accessOnlyCount(report) {
+  return (Array.isArray(report?.imported) ? report.imported : [])
+    .filter((row) => row?.refreshable === false)
+    .length;
+}
+
 function tryProxyReload(options, result) {
   if (!options.opencodexPath) return { ...result, restart: "unavailable", route: "skipped" };
   if (!proxyHealthy(options)) return { ...result, restart: "not-running", route: "skipped" };
@@ -220,11 +228,13 @@ export function runMacImportWorkflow(rawOptions) {
     );
   }
 
+  const accessOnly = accessOnlyCount(imported) || accessOnlyCount(dryRun);
   const result = {
     imported: Array.isArray(imported.imported) ? imported.imported.length : dryRun.imported.length,
     formats: sourceFormats(imported).length > 0 ? sourceFormats(imported) : sourceFormats(dryRun),
     backupPath: imported.backupPath || null,
     verified: true,
+    ...(accessOnly > 0 ? { accessOnly } : {}),
   };
   return tryProxyReload(options, result);
 }
@@ -256,11 +266,12 @@ export function formatMacResult(result) {
   ].filter(Boolean).join(", ") || "未验证";
   return [
     `导入账号: ${Number(result.imported) || 0}`,
+    Number(result.accessOnly) > 0 ? `短期账号: ${Number(result.accessOnly)}（缺少刷新凭据，到期后需重新导入）` : null,
     `来源格式: ${(result.formats || []).join(", ") || "未知"}`,
     `备份: ${result.backupPath || "未生成"}`,
     `OpenCodex 验证: ${result.verified ? "通过" : "未通过"}`,
     `代理服务: ${reloadLabel(result.restart)}`,
     `路由: ${routeLabel(result.route)}`,
     `模型族: ${familyText}`,
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }

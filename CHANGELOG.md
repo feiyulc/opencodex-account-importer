@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.5 - 2026-07-25
+
+- Import fresh Sub2API OpenAI OAuth exports that contain an access token but no refresh token.
+- Mark access-only accounts as non-refreshable, show a macOS expiry warning, and continue rejecting missing or expired JWT expiry evidence.
+- Give every access-only OpenCodex record an independent refresh-lock fingerprint so unrelated accounts cannot share empty-refresh coordination state.
+- Preserve an existing non-empty refresh token when the same account is later re-imported from an access-only export.
+- Restore the managed Codex model-catalog reference after OpenCodex rewrites `config.toml`, while preserving the user's prior catalog on route disable.
+
 ## 0.4.4 - 2026-07-25
 
 - Bundle an ARM64 Node.js runtime inside the macOS application so Finder imports do not depend on the user's shell environment.

@@ -161,13 +161,7 @@ async function requireValidCodexConfig(options, { attempts = 1, intervalMs = 0 }
   throw new CodexRouteControllerError("Codex 当前配置无法解析", "CODEX_CONFIG_INVALID");
 }
 
-function requireCatalogReference(content, options) {
-  if (rootTomlString(content, "model_catalog_json") !== options.catalogPath) {
-    throw new CodexRouteControllerError(
-      "Codex 未引用 OpenCodex 模型目录",
-      "ROUTE_CATALOG_NOT_CONFIGURED",
-    );
-  }
+function requireCatalogFile(options) {
   if (!existsSync(options.catalogPath)) {
     throw new CodexRouteControllerError(
       "未找到 OpenCodex 模型目录文件",
@@ -230,6 +224,16 @@ function readState(options) {
   return state;
 }
 
+function previousCatalogPathForState(state, options) {
+  if (!state) return undefined;
+  // Route states written before 0.4.5 had no previousCatalogPath. Those
+  // versions only enabled when Codex already referenced this exact catalog,
+  // so preserving the managed path is the deterministic migration.
+  return Object.hasOwn(state, "previousCatalogPath")
+    ? state.previousCatalogPath
+    : options.catalogPath;
+}
+
 function writeState(options, state) {
   atomicWrite(options.routeStatePath, `${JSON.stringify(state, null, 2)}\n`);
 }
@@ -280,20 +284,25 @@ async function enableRoute(options) {
     throw new CodexRouteControllerError("未找到 Codex config.toml", "CODEX_CONFIG_MISSING");
   }
   await requireValidCodexConfig(options);
-  requireCatalogReference(readFileSync(options.codexConfigPath, "utf8"), options);
   const service = await options.run(options.opencodexExecutable, ["service"]);
   if (service.status !== 0) {
     throw new CodexRouteControllerError("OpenCodex 用户服务启动失败", "OPENCODEX_SERVICE_FAILED");
   }
   await waitForHealth(options, endpoint);
   const modelIds = await fetchModels(options, endpoint);
+  requireCatalogFile(options);
 
   const original = readFileSync(options.codexConfigPath, "utf8");
-  requireCatalogReference(original, options);
   const existingState = readState(options);
   const current = inspectLocalRoute(original);
   const previousProvider = existingState?.previousProvider ?? current.activeProvider;
-  const transformed = applyLocalRoute(original, { previousProvider, baseUrl });
+  const previousCatalogPath = previousCatalogPathForState(existingState, options);
+  const transformed = applyLocalRoute(original, {
+    previousProvider,
+    baseUrl,
+    catalogPath: options.catalogPath,
+    previousCatalogPath,
+  });
   let backupPath = existingState?.lastBackupPath ?? null;
   if (transformed.changed) {
     backupPath = backupConfig(options);
@@ -313,6 +322,7 @@ async function enableRoute(options) {
     writeState(options, {
       schemaVersion: 1,
       previousProvider: previousProvider ?? null,
+      previousCatalogPath: transformed.previousCatalogPath,
       enabledAt: options.now().toISOString(),
       codexConfigPath: options.codexConfigPath,
       lastBackupPath: backupPath,
@@ -348,16 +358,27 @@ async function reconcileRoute(options) {
   const endpoint = opencodexEndpoint(options);
   const baseUrl = providerBaseUrl(endpoint);
   const original = readFileSync(options.codexConfigPath, "utf8");
+  const previousCatalogPath = previousCatalogPathForState(state, options);
   const transformed = applyLocalRoute(original, {
     previousProvider: state.previousProvider,
     baseUrl,
+    catalogPath: options.catalogPath,
+    previousCatalogPath,
   });
   if (!transformed.changed) {
+    if (!Object.hasOwn(state, "previousCatalogPath")) {
+      writeState(options, { ...state, previousCatalogPath });
+    }
     return { ok: true, changed: false, activeProvider: ROUTE_PROVIDER, backupPath: null };
   }
   const backupPath = backupConfig(options);
   atomicWrite(options.codexConfigPath, transformed.content);
-  writeState(options, { ...state, lastBackupPath: backupPath, reconciledAt: options.now().toISOString() });
+  writeState(options, {
+    ...state,
+    previousCatalogPath,
+    lastBackupPath: backupPath,
+    reconciledAt: options.now().toISOString(),
+  });
   return { ok: true, changed: true, activeProvider: ROUTE_PROVIDER, backupPath };
 }
 
@@ -432,6 +453,8 @@ async function disableRoute(options) {
   const original = readFileSync(options.codexConfigPath, "utf8");
   const transformed = disableLocalRoute(original, {
     previousProvider: state?.previousProvider ?? null,
+    catalogPath: options.catalogPath,
+    previousCatalogPath: previousCatalogPathForState(state, options) ?? null,
   });
   let backupPath = null;
   if (transformed.changed) {

@@ -119,6 +119,33 @@ test("directory input uses --dir without changing ordering", () => {
   assert.deepEqual(calls[1].args.slice(0, 2), [options.cliPath, "--dir"]);
 });
 
+test("access-only imports succeed and the macOS summary warns that they expire", () => {
+  const { options, calls } = fixture();
+  const originalRun = options.run;
+  options.run = (command, args) => {
+    if (command === options.nodePath && args[0] === options.cliPath && !args.includes("--verify") && !args.includes("route")) {
+      calls.push({ command, args });
+      return {
+        status: 0,
+        stdout: JSON.stringify({
+          imported: [{ sourceFormat: "sub2api-openai-oauth", refreshable: false }],
+          backupPath: args.includes("--dry-run") ? null : "/safe/backup/location",
+        }),
+        stderr: "",
+      };
+    }
+    return originalRun(command, args);
+  };
+
+  const result = runMacImportWorkflow(options);
+  const summary = formatMacResult(result);
+
+  assert.equal(result.imported, 1);
+  assert.equal(result.accessOnly, 1);
+  assert.match(summary, /短期账号: 1/);
+  assert.match(summary, /到期后需重新导入/);
+});
+
 test("dry-run failure stops before any write", () => {
   const { options, calls } = fixture();
   options.run = (command, args) => {
@@ -133,7 +160,7 @@ test("dry-run failure stops before any write", () => {
   assert.equal(calls.length, 1);
 });
 
-test("dry-run reports a whitelisted parser reason without exposing identities or paths", () => {
+test("dry-run reports an access-only expiry reason without exposing identities or paths", () => {
   const { options, calls } = fixture();
   const identity = "private-user@example.invalid";
   const token = "eyJheader.eyJpayload.signature";
@@ -146,8 +173,8 @@ test("dry-run reports a whitelisted parser reason without exposing identities or
         imported: 0,
         errors: [{
           file: options.inputPath,
-          code: "SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED",
-          error: `Sub2API OpenAI OAuth 缺少 credentials.refresh_token；OpenCodex 无法持久刷新 ${identity} ${token} ${options.inputPath}`,
+          code: "SUB2API_OPENAI_ACCESS_TOKEN_EXPIRED",
+          error: `Sub2API OpenAI OAuth 的 access token 已过期 ${identity} ${token} ${options.inputPath}`,
         }],
       }),
     };
@@ -157,8 +184,8 @@ test("dry-run reports a whitelisted parser reason without exposing identities or
     () => runMacImportWorkflow(options),
     (error) => error instanceof SafeWorkflowError
       && error.code === "DRY_RUN_FAILED"
-      && error.message.includes("credentials.refresh_token")
-      && error.message.includes("SUB2API_OPENAI_REFRESH_TOKEN_REQUIRED")
+      && error.message.includes("access token 已过期")
+      && error.message.includes("SUB2API_OPENAI_ACCESS_TOKEN_EXPIRED")
       && !error.message.includes(identity)
       && !error.message.includes(token)
       && !error.message.includes(options.inputPath),

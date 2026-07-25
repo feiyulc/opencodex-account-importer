@@ -49,6 +49,13 @@ function rootProviderEntries(lines) {
   ));
 }
 
+function rootCatalogEntries(lines) {
+  const end = rootEnd(lines);
+  return lines.flatMap((line, index) => (
+    index < end && /^\s*model_catalog_json\s*=/.test(line) ? [{ line, index }] : []
+  ));
+}
+
 function providerValue(line) {
   if (line === undefined) return null;
   const match = line.match(/^\s*model_provider\s*=\s*(["'])([^"']+)\1\s*(?:#.*)?$/);
@@ -66,6 +73,35 @@ function assertSingleRootProvider(entries) {
     throw new CodexRouteConfigError(
       "检测到重复的根级 model_provider",
       "ROUTE_SELECTOR_DUPLICATE",
+    );
+  }
+}
+
+function catalogValue(line) {
+  if (line === undefined) return null;
+  const match = line.match(/^\s*model_catalog_json\s*=\s*(["'])(.*)\1\s*(?:#.*)?$/);
+  if (!match) {
+    throw new CodexRouteConfigError(
+      "根级 model_catalog_json 必须是单行字符串",
+      "ROUTE_CATALOG_INVALID",
+    );
+  }
+  if (match[1] === "'") return match[2];
+  try {
+    return JSON.parse(`"${match[2]}"`);
+  } catch {
+    throw new CodexRouteConfigError(
+      "根级 model_catalog_json 必须是有效字符串",
+      "ROUTE_CATALOG_INVALID",
+    );
+  }
+}
+
+function assertSingleRootCatalog(entries) {
+  if (entries.length > 1) {
+    throw new CodexRouteConfigError(
+      "检测到重复的根级 model_catalog_json",
+      "ROUTE_CATALOG_DUPLICATE",
     );
   }
 }
@@ -105,7 +141,12 @@ function finishLines(lines) {
   return output;
 }
 
-export function applyLocalRoute(content, { previousProvider, baseUrl = ROUTE_BASE_URL } = {}) {
+export function applyLocalRoute(content, {
+  previousProvider,
+  baseUrl = ROUTE_BASE_URL,
+  catalogPath,
+  previousCatalogPath,
+} = {}) {
   if (typeof content !== "string") {
     throw new CodexRouteConfigError("Codex 配置必须是文本", "ROUTE_CONFIG_INVALID");
   }
@@ -113,7 +154,39 @@ export function applyLocalRoute(content, { previousProvider, baseUrl = ROUTE_BAS
   const removed = removeManagedBlock(normalizeEol(content).split("\n"));
   assertNoUnmanagedProvider(removed.lines);
 
-  const roots = rootProviderEntries(removed.lines);
+  const lines = [...removed.lines];
+  let rememberedCatalogPath = previousCatalogPath;
+  if (catalogPath !== undefined) {
+    if (typeof catalogPath !== "string" || !catalogPath) {
+      throw new CodexRouteConfigError("模型目录路径无效", "ROUTE_CATALOG_INVALID");
+    }
+    const catalogs = rootCatalogEntries(lines);
+    assertSingleRootCatalog(catalogs);
+    const currentCatalogPath = catalogValue(catalogs[0]?.line);
+    const previousKnown = previousCatalogPath !== undefined;
+    if (
+      currentCatalogPath
+      && currentCatalogPath !== catalogPath
+      && previousKnown
+      && currentCatalogPath !== previousCatalogPath
+    ) {
+      throw new CodexRouteConfigError(
+        "Codex 模型目录已被手动改为其他路径，拒绝自动覆盖",
+        "ROUTE_CATALOG_CONFLICT",
+      );
+    }
+    rememberedCatalogPath = previousKnown ? previousCatalogPath : currentCatalogPath;
+    const catalogLine = `model_catalog_json = ${JSON.stringify(catalogPath)}`;
+    if (catalogs.length === 1) {
+      lines[catalogs[0].index] = catalogLine;
+    } else {
+      let insertAt = rootEnd(lines);
+      while (insertAt > 0 && lines[insertAt - 1].trim() === "") insertAt -= 1;
+      lines.splice(insertAt, 0, catalogLine, "");
+    }
+  }
+
+  const roots = rootProviderEntries(lines);
   assertSingleRootProvider(roots);
   const currentProvider = providerValue(roots[0]?.line);
   if (
@@ -127,7 +200,6 @@ export function applyLocalRoute(content, { previousProvider, baseUrl = ROUTE_BAS
     );
   }
 
-  const lines = [...removed.lines];
   if (roots.length === 1) {
     lines[roots[0].index] = `model_provider = "${ROUTE_PROVIDER}"`;
   } else {
@@ -144,10 +216,15 @@ export function applyLocalRoute(content, { previousProvider, baseUrl = ROUTE_BAS
     content: next,
     changed: next !== content,
     previousProvider: previousProvider ?? currentProvider,
+    previousCatalogPath: rememberedCatalogPath ?? null,
   };
 }
 
-export function disableLocalRoute(content, { previousProvider } = {}) {
+export function disableLocalRoute(content, {
+  previousProvider,
+  catalogPath,
+  previousCatalogPath,
+} = {}) {
   if (typeof content !== "string") {
     throw new CodexRouteConfigError("Codex 配置必须是文本", "ROUTE_CONFIG_INVALID");
   }
@@ -160,12 +237,25 @@ export function disableLocalRoute(content, { previousProvider } = {}) {
     if (previousProvider) removed.lines[roots[0].index] = `model_provider = "${previousProvider}"`;
     else removed.lines.splice(roots[0].index, 1);
   }
+  if (catalogPath !== undefined) {
+    const catalogs = rootCatalogEntries(removed.lines);
+    assertSingleRootCatalog(catalogs);
+    const currentCatalogPath = catalogValue(catalogs[0]?.line);
+    if (currentCatalogPath === catalogPath && catalogs.length === 1) {
+      if (previousCatalogPath) {
+        removed.lines[catalogs[0].index] = `model_catalog_json = ${JSON.stringify(previousCatalogPath)}`;
+      } else {
+        removed.lines.splice(catalogs[0].index, 1);
+      }
+    }
+  }
   const normalized = `${finishLines(removed.lines).join("\n")}\n`;
   const next = restoreEol(normalized, eol);
   return {
     content: next,
     changed: next !== content,
     restoredProvider: previousProvider ?? null,
+    restoredCatalogPath: previousCatalogPath ?? null,
   };
 }
 

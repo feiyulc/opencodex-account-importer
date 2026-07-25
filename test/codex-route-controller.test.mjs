@@ -222,17 +222,41 @@ test("empty model catalog leaves Codex selector unchanged", async () => {
   assert.equal(readFileSync(options.codexConfigPath, "utf8"), before);
 });
 
-test("enable refuses a catalog that Codex config does not reference", async () => {
+test("enable adds the OpenCodex catalog reference when Codex does not have one", async () => {
   const options = fixtureOptions();
   const content = readFileSync(options.codexConfigPath, "utf8")
     .replace(/^model_catalog_json\s*=.*\n/m, "");
   writeFileSync(options.codexConfigPath, content);
 
-  await assert.rejects(
-    () => createRouteController(options).enable(),
-    { code: "ROUTE_CATALOG_NOT_CONFIGURED" },
+  await createRouteController(options).enable();
+
+  assert.match(
+    readFileSync(options.codexConfigPath, "utf8"),
+    new RegExp(`^model_catalog_json = ${JSON.stringify(options.catalogPath).replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}$`, "m"),
   );
-  assert.equal(existsSync(options.routeStatePath), false);
+  assert.equal(JSON.parse(readFileSync(options.routeStatePath, "utf8")).previousCatalogPath, null);
+});
+
+test("reconcile restores a missing managed model catalog reference", async () => {
+  const options = fixtureOptions();
+  const controller = createRouteController(options);
+  await controller.enable();
+  const legacyState = JSON.parse(readFileSync(options.routeStatePath, "utf8"));
+  delete legacyState.previousCatalogPath;
+  writeFileSync(options.routeStatePath, JSON.stringify(legacyState));
+  const withoutCatalog = readFileSync(options.codexConfigPath, "utf8")
+    .replace(/^model_catalog_json\s*=.*\n/m, "");
+  writeFileSync(options.codexConfigPath, withoutCatalog);
+
+  const result = await controller.reconcile();
+
+  assert.equal(result.changed, true);
+  assert.match(readFileSync(options.codexConfigPath, "utf8"), /^model_catalog_json\s*=/m);
+  assert.equal((await controller.status()).catalogConfigured, true);
+  assert.equal(
+    JSON.parse(readFileSync(options.routeStatePath, "utf8")).previousCatalogPath,
+    options.catalogPath,
+  );
 });
 
 test("failed post-write Codex validation restores the backup", async () => {
@@ -395,6 +419,22 @@ test("disable restores saved provider and leaves other files untouched", async (
   assert.match(readFileSync(options.codexConfigPath, "utf8"), /^model_provider = "codex_local_access"$/m);
   assert.equal(readFileSync(sentinel, "utf8"), "account-store-placeholder");
   assert.equal(existsSync(options.routeStatePath), false);
+});
+
+test("disable preserves the catalog reference from a legacy route state", async () => {
+  const options = fixtureOptions();
+  const controller = createRouteController(options);
+  await controller.enable();
+  const legacyState = JSON.parse(readFileSync(options.routeStatePath, "utf8"));
+  delete legacyState.previousCatalogPath;
+  writeFileSync(options.routeStatePath, JSON.stringify(legacyState));
+
+  await controller.disable();
+
+  assert.match(
+    readFileSync(options.codexConfigPath, "utf8"),
+    /^model_catalog_json\s*=/m,
+  );
 });
 
 test("backups remain unique when two writes share the same timestamp", async () => {

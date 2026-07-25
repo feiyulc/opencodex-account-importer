@@ -14,7 +14,7 @@
 | --- | --- |
 | CLIProxyAPI / CPA | Codex OAuth 单账号 JSON |
 | Cockpit Tools | Codex OAuth 账号数组 |
-| Sub2API | OpenAI OAuth、Agent Identity、Grok/xAI OAuth |
+| Sub2API | OpenAI OAuth（含仍有效的 access-only 导出）、Agent Identity、Grok/xAI OAuth |
 | Antigravity Tools | 账号数组、refresh-only 及含 access token 的导出 |
 
 各来源使用独立的严格识别规则，不会根据相似字段猜测格式。完整字段说明见 [支持格式](docs/FORMATS.md)。
@@ -35,14 +35,14 @@ ocx-import --version
 
 从 [GitHub Releases](https://github.com/feiyulc/opencodex-account-importer/releases/latest) 下载：
 
-- `OpenCodex-Account-Importer-macOS-arm64-v0.4.4.zip`
-- `OpenCodex-Account-Importer-macOS-arm64-v0.4.4.zip.sha256`
+- `OpenCodex-Account-Importer-macOS-arm64-v0.4.5.zip`
+- `OpenCodex-Account-Importer-macOS-arm64-v0.4.5.zip.sha256`
 
 校验下载文件：
 
 ```bash
 cd ~/Downloads
-LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-arm64-v0.4.4.zip.sha256
+LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-arm64-v0.4.5.zip.sha256
 ```
 
 输出包含 `OK` 后，解压并把 `OpenCodex Account Importer.app` 拖入“应用程序”。应用经过 ad-hoc 签名但未使用 Apple Developer ID 公证；首次打开如被 Gatekeeper 阻止，请在 Finder 中右键应用并选择“打开”。
@@ -52,7 +52,7 @@ LC_ALL=C shasum -a 256 -c OpenCodex-Account-Importer-macOS-arm64-v0.4.4.zip.sha2
 双击应用可选择一个 JSON 文件或文件夹，也可以把 JSON/文件夹拖到应用图标上。需要同时安装持久免登录路由时运行：
 
 ```bash
-npm install -g github:feiyulc/opencodex-account-importer#v0.4.4
+npm install -g github:feiyulc/opencodex-account-importer#v0.4.5
 ocx-import route enable
 ocx-import route verify --require-families gpt,grok,gemini
 ```
@@ -73,7 +73,7 @@ ocx-import-install-macos
 - 不要求 GPT/OpenAI 登录，不创建虚假账号或 API key。
 - OpenCodex 的 GPT、Grok 和 Gemini 模型继续来自动态模型目录。
 - 原有 `codex_local_access` 等 provider 配置完整保留，可手动切回。
-- macOS LaunchAgent 在登录或配置被 OpenCodex 重写后恢复本地路由。
+- macOS LaunchAgent 在登录或配置被 OpenCodex 重写后恢复本地 provider 和模型目录引用。
 - 默认端口是 `10100`；如果 OpenCodex 配置了其他回环端口，路由会跟随该端口，非回环地址会被拒绝。
 
 只安装 Finder 应用、不切换 Codex 路由：

@@ -79,7 +79,7 @@ Sub2API 使用 `accounts[].credentials`。OpenAI OAuth 示例：
 
 同一个 Team/K12 workspace 中的不同 `chatgpt_user_id` 会分别写入 OpenCodex 账号池。显式字段与 access/id token 中受支持的 `chatgpt_user_id` claim 不一致时，整条记录会 fail closed；工具不会使用 `sub` 猜测 OpenAI 用户 ID。
 
-OpenAI OAuth 记录必须同时包含非空的 `credentials.access_token` 和 `credentials.refresh_token`。部分 Sub2API 导出只包含短期 access token；OpenCodex 的 Codex 账号池要求 refresh token 才能在 access token 过期后继续使用，因此这类不完整记录会被明确拒绝且不会写入。请从 Sub2API 重新导出包含 refresh token 的完整 OAuth 账号。
+OpenAI OAuth 记录必须包含非空的 `credentials.access_token`。存在 `credentials.refresh_token` 时，OpenCodex 可在 access token 到期后自动刷新；缺少 refresh token 时，工具只接受带有可验证且仍有效 JWT `exp` 的 access token，并把新账号标记为“短期账号”。短期账号可以立即使用，但到期后必须重新导入新的凭据。无法确认到期时间、已过期或即将过期的 access-only 记录会被拒绝。若同一规范账号在 OpenCodex 中已经保存了非空 refresh token，后续 access-only 导入只更新 access token，不会清空原有刷新凭据或把长期账号降级。
 
 Agent Identity 示例：
 

@@ -30,11 +30,53 @@ ${fallback}`;
 });
 
 test("reconcile is byte-idempotent", () => {
-  const first = applyLocalRoute(fallback, { previousProvider: null });
-  const second = applyLocalRoute(first.content, { previousProvider: null });
+  const first = applyLocalRoute(fallback, {
+    previousProvider: null,
+    catalogPath: "/safe/opencodex-catalog.json",
+    previousCatalogPath: null,
+  });
+  const second = applyLocalRoute(first.content, {
+    previousProvider: null,
+    catalogPath: "/safe/opencodex-catalog.json",
+    previousCatalogPath: null,
+  });
 
   assert.equal(second.content, first.content);
   assert.equal(second.changed, false);
+  assert.match(second.content, /^model_catalog_json = "\/safe\/opencodex-catalog\.json"$/m);
+});
+
+test("managed catalog reference is added and removed when none existed before enable", () => {
+  const enabled = applyLocalRoute(fallback, {
+    previousProvider: null,
+    catalogPath: "/safe/opencodex-catalog.json",
+    previousCatalogPath: null,
+  });
+  const disabled = disableLocalRoute(enabled.content, {
+    previousProvider: null,
+    catalogPath: "/safe/opencodex-catalog.json",
+    previousCatalogPath: null,
+  });
+
+  assert.match(enabled.content, /^model_catalog_json = "\/safe\/opencodex-catalog\.json"$/m);
+  assert.doesNotMatch(disabled.content, /^model_catalog_json\s*=/m);
+});
+
+test("disable restores a previous model catalog reference", () => {
+  const input = `model_catalog_json = "/safe/manual-catalog.json"\n\n${fallback}`;
+  const enabled = applyLocalRoute(input, {
+    previousProvider: null,
+    catalogPath: "/safe/opencodex-catalog.json",
+    previousCatalogPath: "/safe/manual-catalog.json",
+  });
+  const disabled = disableLocalRoute(enabled.content, {
+    previousProvider: null,
+    catalogPath: "/safe/opencodex-catalog.json",
+    previousCatalogPath: "/safe/manual-catalog.json",
+  });
+
+  assert.match(enabled.content, /^model_catalog_json = "\/safe\/opencodex-catalog\.json"$/m);
+  assert.match(disabled.content, /^model_catalog_json = "\/safe\/manual-catalog\.json"$/m);
 });
 
 test("uses the configured loopback OpenCodex endpoint", () => {

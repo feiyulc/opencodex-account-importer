@@ -268,6 +268,10 @@ function addCodexAccount(config, store, aliases, account, activate) {
   if (rowIndex >= 0) config.codexAccounts[rowIndex] = row;
   else config.codexAccounts.push(row);
   const oldRecord = ensureObject(store[id]);
+  const retainedRefreshToken = typeof oldRecord.credential?.refreshToken === "string"
+    ? oldRecord.credential.refreshToken
+    : "";
+  const effectiveRefreshToken = account.refreshToken || retainedRefreshToken;
   const nextRecord = {
     ...oldRecord,
     generation: Number.isInteger(oldRecord.generation) ? oldRecord.generation + 1 : 0,
@@ -282,7 +286,7 @@ function addCodexAccount(config, store, aliases, account, activate) {
       taskId: account.taskId,
     } : {
       accessToken: account.accessToken,
-      refreshToken: account.refreshToken,
+      refreshToken: effectiveRefreshToken,
       expiresAt: account.expiresAt || 0,
       chatgptAccountId: account.accountId,
     },
@@ -292,13 +296,18 @@ function addCodexAccount(config, store, aliases, account, activate) {
   delete nextRecord.lastCodexValidationError;
   if (account.kind === "codex-agent-identity") {
     delete nextRecord.refreshGrantFingerprint;
+  } else if (!effectiveRefreshToken) {
+    nextRecord.refreshGrantFingerprint = createHash("sha256")
+      .update(`codex-access-only:${id}`)
+      .digest("hex");
   } else {
     nextRecord.refreshGrantFingerprint = createHash("sha256")
-      .update(`codex-refresh-grant:${account.refreshToken}`)
+      .update(`codex-refresh-grant:${effectiveRefreshToken}`)
       .digest("hex");
   }
   store[id] = nextRecord;
   if (activate || !config.activeCodexAccountId) config.activeCodexAccountId = id;
+  return account.kind === "codex-agent-identity" ? undefined : Boolean(effectiveRefreshToken);
 }
 
 export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryRun = false } = {}) {
@@ -316,8 +325,10 @@ export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryR
   const touched = new Set();
   const result = { imported: [], skipped: [], backupPath: null };
   for (const account of accounts) {
+    let importedAccount = account;
     if (account.provider === "openai") {
-      addCodexAccount(config, store, aliases, account, activate);
+      const refreshable = addCodexAccount(config, store, aliases, account, activate);
+      if (refreshable !== undefined) importedAccount = { ...account, refreshable };
       touched.add("config.json");
       touched.add("codex-accounts.json");
     } else if (account.provider === "google-antigravity" || account.provider === "xai") {
@@ -337,7 +348,7 @@ export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryR
       result.skipped.push({ ...redactAccount(account), reason: "目标不支持的 provider" });
       continue;
     }
-    result.imported.push(redactAccount(account));
+    result.imported.push(redactAccount(importedAccount));
   }
   if (result.imported.some((row) => row.provider === "openai")) {
     config.providers = ensureObject(config.providers);
@@ -395,8 +406,17 @@ export function verifyOpenCodex(root) {
     if (!credential) issues.push(`${row.id}: 缺少 credential`);
     else if (credential.authMode === "agentIdentity") {
       for (const field of ["chatgptAccountId", "agentRuntimeId", "agentPrivateKey", "taskId"]) if (typeof credential[field] !== "string" || !credential[field]) issues.push(`${row.id}: Agent Identity 字段 ${field} 不完整`);
-    } else if (typeof credential.accessToken !== "string" || !credential.accessToken || typeof credential.refreshToken !== "string" || !credential.refreshToken || typeof credential.expiresAt !== "number") {
+    } else if (typeof credential.accessToken !== "string" || !credential.accessToken || typeof credential.refreshToken !== "string" || typeof credential.expiresAt !== "number") {
       issues.push(`${row.id}: OAuth credential 字段不完整`);
+    } else if (!credential.refreshToken && credential.expiresAt <= Date.now() + 60_000) {
+      issues.push(`${row.id}: access-only OAuth credential 已过期或即将过期`);
+    } else if (
+      !credential.refreshToken
+      && record.refreshGrantFingerprint !== createHash("sha256")
+        .update(`codex-access-only:${row.id}`)
+        .digest("hex")
+    ) {
+      issues.push(`${row.id}: access-only fingerprint 缺失或不独立`);
     }
     if (typeof row.chatgptAccountId !== "string" || !row.chatgptAccountId) issues.push(`${row.id}: 缺少 chatgptAccountId`);
     if (credential?.chatgptAccountId && row.chatgptAccountId && credential.chatgptAccountId !== row.chatgptAccountId) issues.push(`${row.id}: config 与 credential 的 chatgptAccountId 不一致`);
