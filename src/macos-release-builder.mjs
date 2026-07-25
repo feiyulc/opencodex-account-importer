@@ -16,7 +16,7 @@ import {
   constants as fsConstants,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, dirname, join, normalize, relative, resolve } from "node:path";
+import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 const APP_NAME = "OpenCodex Account Importer.app";
@@ -258,7 +258,7 @@ export function validateNodeRuntimeSource(
     .map((line) => line.trim().split(/\s+/)[0])
     .filter(Boolean);
   const hasUnsafeDependency = dependencies.some((dependency) => {
-    const normalizedDependency = normalize(dependency);
+    const normalizedDependency = posix.normalize(dependency);
     if (normalizedDependency !== dependency) return true;
     return !normalizedDependency.startsWith("/usr/lib/")
       && !normalizedDependency.startsWith("/System/Library/");

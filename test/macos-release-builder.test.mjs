@@ -204,7 +204,21 @@ test("release safety scan rejects developer paths and credential patterns", () =
   );
 });
 
-test("release safety scan accepts the bundled signed-runtime binary", () => {
+test("release safety scan accepts a clean Mach-O at the exact bundled Node path", () => {
+  const root = temporaryRoot();
+  const bundledNode = join(root, "runtime", "node", "bin", "node");
+  mkdirSync(join(root, "runtime", "node", "bin"), { recursive: true });
+  writeFileSync(bundledNode, Buffer.concat([
+    Buffer.from([0xcf, 0xfa, 0xed, 0xfe]),
+    Buffer.from("safe-bundled-runtime"),
+  ]));
+
+  assert.deepEqual(scanReleaseTree(root, { forbiddenPaths: [repositoryRoot] }), { ok: true });
+});
+
+test("release safety scan accepts the actual bundled Node on macOS", {
+  skip: process.platform !== "darwin",
+}, () => {
   const root = temporaryRoot();
   const bundledNode = join(root, "runtime", "node", "bin", "node");
   mkdirSync(join(root, "runtime", "node", "bin"), { recursive: true });
