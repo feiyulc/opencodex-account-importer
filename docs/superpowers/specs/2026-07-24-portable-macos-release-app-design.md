@@ -14,14 +14,14 @@ The user wants a macOS-only downloadable application that has been tested locall
 - Keep the existing Finder workflows: double-click selection and one-file-or-folder drag-and-drop.
 - Embed only the importer runtime required by the app; never embed accounts, JSON exports, tokens, or local OpenCodex state.
 - Resolve the app's own runtime from its bundle at execution time rather than from a developer-specific Application Support path.
-- Resolve Node.js and OpenCodex at runtime using a documented candidate search and fail with a safe actionable message when either is unavailable.
+- Bundle a matching-architecture Node.js runtime and use it before any external fallback; resolve OpenCodex at runtime with a safe actionable message when unavailable.
 - Preserve the current dry-run, formal import, verification, proxy restart, and route verification order.
 - Keep the existing CLI installer available for users who prefer a user-local runtime and LaunchAgent installation.
 - Publish a GitHub Release asset with a SHA-256 checksum and clear installation instructions.
 
 ## Non-Goals
 
-- Bundling Node.js, OpenCodex, or any provider account data into the application.
+- Bundling OpenCodex or any provider account data into the application.
 - Code signing, notarization, or bypassing macOS Gatekeeper in this release.
 - Creating a Windows or Linux GUI artifact.
 - Changing supported JSON formats, identity rules, OpenCodex account persistence, or route semantics.
@@ -33,8 +33,8 @@ The release build creates:
 
 ```text
 dist/OpenCodex Account Importer.app
-dist/OpenCodex-Account-Importer-macOS-v<version>.zip
-dist/OpenCodex-Account-Importer-macOS-v<version>.zip.sha256
+dist/OpenCodex-Account-Importer-macOS-<arm64|x64>-v<version>.zip
+dist/OpenCodex-Account-Importer-macOS-<arm64|x64>-v<version>.zip.sha256
 ```
 
 The zip contains exactly one application bundle at its top level. The application bundle contains:
@@ -65,7 +65,7 @@ Every machine-specific path is resolved on the user's Mac at runtime. No build-t
 - The current user home comes from the running process, not from a compiled string.
 - OpenCodex account storage uses `OPENCODEX_HOME` only when the user explicitly sets it; otherwise the existing importer resolves the current user's `~/.opencodex`.
 - Codex routing uses the current user's existing `~/.codex` defaults and explicit `OCX_IMPORT_*` overrides only when supplied.
-- Node.js and OpenCodex executable paths are discovered on the current machine for each invocation. The build machine's executable paths are never used as fallbacks.
+- The app bundles a matching-architecture Node.js executable at `runtime/node/bin/node`; OpenCodex paths are discovered on the current machine. The build machine's absolute paths are never stored.
 
 Path resolution must preserve spaces and non-ASCII characters. Each resolved path is validated for the expected file type and executable permission before use. A missing or ambiguous path produces a safe error rather than selecting a similarly named file.
 
@@ -73,7 +73,7 @@ The AppleScript stores no absolute developer paths. On each invocation it:
 
 1. Resolves `path to me` and derives `Contents/Resources` from the application bundle.
 2. Uses the bundled `runtime/bin/ocx-import-macos.mjs` and `runtime/bin/ocx-import.mjs` paths.
-3. Searches for an executable Node.js in this order: `OCX_NODE_PATH` when explicitly set, common Homebrew/system paths, the current shell `PATH`, and the existing Hermes Node path when present.
+3. Uses `runtime/node/bin/node` first; `OCX_NODE_PATH`, common Homebrew/system paths, the current shell `PATH`, and Hermes are compatibility fallbacks only.
 4. Searches for OpenCodex in `OCX_OPEN_CODEX_PATH` when explicitly set, common Homebrew/system paths, and the current shell `PATH`. An absent OpenCodex executable is reported as unavailable; it is never guessed from a random application bundle.
 5. Executes the bundled workflow through Node with argument arrays represented as safely quoted shell arguments.
 
@@ -104,7 +104,7 @@ The existing user-local installer remains unchanged in purpose, but its implemen
 
 ## Error Handling
 
-- If Node.js is missing, show a short message explaining that Node.js 20+ must be installed and how to set `OCX_NODE_PATH` for a nonstandard installation.
+- If the bundled Node.js is missing and no fallback is available, report that the application bundle is incomplete and must be reinstalled.
 - If OpenCodex is missing, complete dry-run and account verification only when possible, then report proxy restart/route verification as unavailable. The app must not claim local routing succeeded.
 - If the input is not a JSON file or directory, preserve the existing safe input error.
 - If dry-run, formal import, verification, restart, or route verification fails, preserve the existing stop/rollback semantics and show only redacted output.
@@ -141,7 +141,7 @@ The existing user-local installer remains unchanged in purpose, but its implemen
 
 - GitHub shows a macOS Release with the `.app.zip` and checksum assets.
 - The downloaded zip contains one app bundle and no account/config files.
-- A clean temporary extraction runs the Finder workflow using only bundled runtime files plus the user's installed Node.js/OpenCodex.
+- A clean temporary extraction runs the Finder workflow with the bundled Node.js even when external Node paths are unavailable; OpenCodex remains optional for account-file writes and required for proxy reload/route verification.
 - A synthetic import passes dry-run, formal write, and verification in an isolated home.
 - No compiled script or release asset contains `/Users/feiyu`, unreplaced placeholders, tokens, emails, account IDs, or raw JSON.
 - Moving the extracted app to a different directory or user home does not invalidate its runtime paths.

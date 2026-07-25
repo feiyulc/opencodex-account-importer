@@ -36,9 +36,11 @@ on loginShellExecutable(commandName)
 end loginShellExecutable
 
 on resolveNodePath()
+  set resourcesPath to my appResourcesPath()
+  set bundledNodePath to resourcesPath & "runtime/node/bin/node"
   set homePath to POSIX path of (path to home folder)
   set overridePath to my safeSystemAttribute("OCX_NODE_PATH")
-  set directPath to my firstExecutable({overridePath, homePath & ".local/bin/node", homePath & ".hermes/node/bin/node", homePath & ".volta/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"})
+  set directPath to my firstExecutable({bundledNodePath, overridePath, homePath & ".local/bin/node", homePath & ".hermes/node/bin/node", homePath & ".volta/bin/node", "/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"})
   if directPath is not "" then return directPath
   return my loginShellExecutable("node")
 end resolveNodePath
@@ -81,7 +83,7 @@ end open
 on runImport(inputAlias)
   set nodePath to my resolveNodePath()
   if nodePath is "" then
-    display alert "缺少 Node.js" message "需要安装 Node.js 20 或更高版本。非标准安装可设置 OCX_NODE_PATH。" as critical
+    display alert "应用不完整" message "应用内置的 Node.js 运行时不可用，请重新安装完整应用。" as critical
     return
   end if
 

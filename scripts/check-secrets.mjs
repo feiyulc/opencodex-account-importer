@@ -3,7 +3,7 @@ import { extname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const ignoredDirectories = new Set([".git", "node_modules"]);
+const ignoredDirectories = new Set([".git", "dist", "node_modules"]);
 const textExtensions = new Set(["", ".bat", ".cmd", ".js", ".json", ".md", ".mjs", ".ps1", ".sh", ".yaml", ".yml"]);
 const patterns = [
   { name: "OpenAI-style refresh token", regex: /rt\.[A-Za-z0-9_-]{20,}/g },

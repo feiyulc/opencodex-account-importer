@@ -72,9 +72,16 @@ try {
   run("/usr/bin/unzip", ["-q", release.zipPath, "-d", extractRoot]);
   const appPath = join(extractRoot, "OpenCodex Account Importer.app");
   const runtime = join(appPath, "Contents", "Resources", "runtime");
+  const infoPlist = join(appPath, "Contents", "Info.plist");
+  assert.equal(
+    run("/usr/bin/plutil", ["-extract", "CFBundleIdentifier", "raw", infoPlist]).trim(),
+    "com.feiyulc.opencodex-account-importer",
+  );
   assert.equal(existsSync(join(appPath, "Contents", "MacOS", "droplet")), true);
   assert.equal(existsSync(join(runtime, "bin", "ocx-import.mjs")), true);
   assert.equal(existsSync(join(runtime, "bin", "ocx-import-macos.mjs")), true);
+  const bundledNode = join(runtime, "node", "bin", "node");
+  assert.equal(existsSync(bundledNode), true);
   assert.equal(existsSync(join(runtime, "bin", "ocx-import-install-macos.mjs")), false);
   assert.equal(existsSync(join(runtime, "src", "macos-installer.mjs")), false);
 
@@ -101,13 +108,21 @@ try {
     refresh_token: placeholderRefresh,
   }));
 
-  const result = spawnSync(process.execPath, [
+  run(bundledNode, ["--version"], {
+    env: { ...process.env, PATH: "/usr/bin:/bin", OCX_NODE_PATH: "/nonexistent/node" },
+  });
+  const result = spawnSync(bundledNode, [
     join(runtime, "bin", "ocx-import-macos.mjs"),
     "--input", inputPath,
     "--cli", join(runtime, "bin", "ocx-import.mjs"),
   ], {
     encoding: "utf8",
-    env: { ...process.env, OPENCODEX_HOME: targetRoot },
+    env: {
+      ...process.env,
+      PATH: "/usr/bin:/bin",
+      OCX_NODE_PATH: "/nonexistent/node",
+      OPENCODEX_HOME: targetRoot,
+    },
     stdio: ["ignore", "pipe", "pipe"],
     shell: false,
   });
@@ -118,8 +133,8 @@ try {
   assert.equal(result.stdout.includes(placeholderRefresh), false);
   assert.equal(result.stderr.includes(placeholderEmail), false);
   assert.equal(result.stderr.includes(placeholderRefresh), false);
-  run(process.execPath, [join(runtime, "bin", "ocx-import.mjs"), "--verify"], {
-    env: { ...process.env, OPENCODEX_HOME: targetRoot },
+  run(bundledNode, [join(runtime, "bin", "ocx-import.mjs"), "--verify"], {
+    env: { ...process.env, PATH: "/usr/bin:/bin", OPENCODEX_HOME: targetRoot },
   });
 
   console.log("Portable macOS release smoke test passed.");

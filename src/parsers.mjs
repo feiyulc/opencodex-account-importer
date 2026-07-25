@@ -47,11 +47,37 @@ function tokenAccountIds(accessToken, idToken) {
   ]).filter(Boolean);
 }
 
+function defaultOrganizationIds(payload) {
+  const auth = payload?.["https://api.openai.com/auth"];
+  const namespacedOrganizations = Array.isArray(auth?.organizations) ? auth.organizations : [];
+  const rootOrganizations = Array.isArray(payload?.organizations) ? payload.organizations : [];
+  return [namespacedOrganizations, rootOrganizations]
+    .flatMap((organizations) => organizations
+      .filter((row) => row?.is_default === true)
+      .map((row) => text(row?.id)));
+}
+
+function tokenOrganizationIds(accessToken, idToken) {
+  const accessPayload = jwtMetadata(accessToken).payload;
+  const idPayload = jwtMetadata(idToken).payload;
+  const accessPoid = text(accessPayload?.["https://api.openai.com/auth"]?.poid);
+  const idOrganizations = defaultOrganizationIds(idPayload);
+  if (!accessPoid || idOrganizations.length === 0) return [];
+  if (idOrganizations.length !== 1) {
+    throw new ImportFormatError(
+      "CPA 令牌包含多个默认 organization，无法唯一验证账号身份",
+      "TOKEN_IDENTITY_MISMATCH",
+    );
+  }
+  return [accessPoid, idOrganizations[0]];
+}
+
 function tokenUserIds(accessToken, idToken) {
   const payloads = [jwtMetadata(accessToken).payload, jwtMetadata(idToken).payload];
   return payloads.flatMap((payload) => [
     text(payload?.chatgpt_user_id),
     text(payload?.["https://api.openai.com/auth"]?.chatgpt_user_id),
+    text(payload?.["https://api.openai.com/auth"]?.user_id),
   ]).filter(Boolean);
 }
 
@@ -67,7 +93,13 @@ function resolveUserId(explicit, accessToken, idToken) {
   return declared || values[0] || undefined;
 }
 
-function resolveAccountId(explicitValues, accessToken, idToken, formatLabel) {
+function resolveAccountId(
+  explicitValues,
+  accessToken,
+  idToken,
+  formatLabel,
+  { allowOrganizationFallback = false } = {},
+) {
   const declared = explicitValues.map(text).filter(Boolean);
   if (new Set(declared).size > 1) {
     throw new ImportFormatError(
@@ -75,11 +107,16 @@ function resolveAccountId(explicitValues, accessToken, idToken, formatLabel) {
       "IDENTITY_MISMATCH",
     );
   }
-  const tokenIds = tokenAccountIds(accessToken, idToken);
+  const directTokenIds = tokenAccountIds(accessToken, idToken);
+  const tokenIds = directTokenIds.length > 0
+    ? directTokenIds
+    : declared.length === 0 && allowOrganizationFallback
+      ? tokenOrganizationIds(accessToken, idToken)
+      : [];
   const accountId = declared[0] || tokenIds[0] || "";
   if (accountId && tokenIds.some((tokenId) => tokenId !== accountId)) {
     throw new ImportFormatError(
-      `${formatLabel} 的账号 ID 与令牌 claim 不一致`,
+      `${formatLabel} 的账号/workspace ID 与令牌 claim 不一致`,
       "TOKEN_IDENTITY_MISMATCH",
     );
   }
@@ -91,7 +128,13 @@ function planFrom(row) {
   return plan || undefined;
 }
 
-function normalizeCodexRow(row, source, sourceFormat, formatLabel) {
+function normalizeCodexRow(
+  row,
+  source,
+  sourceFormat,
+  formatLabel,
+  { allowOrganizationFallback = false } = {},
+) {
   if (!row || typeof row !== "object" || Array.isArray(row)) {
     throw new ImportFormatError(`${formatLabel} 账号必须是一个 JSON 对象`, "INVALID_CODEX_SHAPE");
   }
@@ -103,7 +146,19 @@ function normalizeCodexRow(row, source, sourceFormat, formatLabel) {
   }
   const accessToken = nonEmpty(row.access_token, "access_token");
   const refreshToken = nonEmpty(row.refresh_token, "refresh_token");
-  const accountId = nonEmpty(row.account_id, "account_id");
+  const accountId = resolveAccountId(
+    [row.account_id],
+    accessToken,
+    row.id_token,
+    formatLabel,
+    { allowOrganizationFallback },
+  );
+  if (!accountId) {
+    throw new ImportFormatError(
+      `${formatLabel} 缺少 account_id，且令牌中没有可验证的 chatgpt_account_id`,
+      "MISSING_FIELD",
+    );
+  }
   const declaredChatgptId = text(row.chatgpt_account_id);
   if (declaredChatgptId && declaredChatgptId !== accountId) {
     throw new ImportFormatError("account_id 与 chatgpt_account_id 不一致，已拒绝导入", "IDENTITY_MISMATCH");
@@ -152,7 +207,13 @@ function normalizeCpa(row, source) {
   if (row.type !== "codex") {
     throw new ImportFormatError("不是 CPA Codex 文件: type 必须严格等于 codex", "NOT_CPA_CODEX");
   }
-  return normalizeCodexRow(row, source, "cliproxyapi-codex", "CPA Codex");
+  return normalizeCodexRow(
+    row,
+    source,
+    "cliproxyapi-codex",
+    "CPA Codex",
+    { allowOrganizationFallback: true },
+  );
 }
 
 export function parseCpaCodexAuthFile(value, source = "unknown") {

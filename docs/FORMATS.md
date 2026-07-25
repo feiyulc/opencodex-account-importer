@@ -26,6 +26,8 @@ CPA 必须是单个根对象：
 
 `chatgpt_account_id` 是 workspace ID；`chatgpt_user_id` 是 workspace 内的用户 ID。Team/K12 多个用户可以共享前者，工具会优先用两者组合识别用户。缺少 user ID 时才使用规范化邮箱作为兼容回退。
 
+部分新版 CPA/Cockpit 导出省略顶层 `account_id`。两种格式都可使用 access/id token 中一致的 `chatgpt_account_id` 作为可验证替代。只有 CPA 还允许 access token namespaced `poid` 与 id token 中唯一一个带有效 ID、且明确标记 `is_default: true` 的 organization 完全一致时派生账号 ID；这条兼容规则不会扩散到 Cockpit 或 Sub2API。只有单边证据、没有默认标记、默认项缺少 ID、存在多个默认项或令牌冲突时都会拒绝导入。新版 namespaced `user_id` 会作为用户身份读取。
+
 OpenAI OAuth 的显式 workspace ID 必须与 access/id token 中受支持的 workspace claim 一致；不一致时整条记录拒绝导入。邮箱回退身份升级到 user ID 后，工具会在 OpenCodex 目录中维护仅含哈希键的 `ocx-import-identities.json` 别名文件，以便邮箱变化仍更新同一记录。
 
 ## Cockpit Tools Codex
@@ -49,6 +51,8 @@ Cockpit Tools 使用只包含 Codex 对象的根数组。它不是 CPA 单对象
 ```
 
 每个元素都必须是对象，且 `type` 必须精确等于 `codex`；数组混入其他来源或放进 `accounts` 包装时会拒绝。`expired` 缺失时，同样要求 access token JWT 内存在数值型 `exp`。
+
+Cockpit 元素省略顶层 `account_id` 时，必须由 access/id token 中一致的 `chatgpt_account_id` 证明身份；不会使用 CPA 专属的 `poid`/default organization 兼容规则。
 
 ## Sub2API Envelope
 
