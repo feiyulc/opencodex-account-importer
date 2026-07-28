@@ -516,6 +516,115 @@ test("invalid importer identity aliases fail closed before an OpenCodex write", 
   assert.equal(existsSync(join(root, "config.json")), false);
 });
 
+test("re-import recreates an account after OpenCodex leaves a deleted tombstone", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-deleted-alias-"));
+  const legacyAccount = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-deleted",
+    email: "deleted@example.invalid",
+    accessToken: "access-old",
+    refreshToken: "refresh-old",
+    expiresAt: 2000000000000,
+  };
+  applyAccountsToOpenCodex(root, [legacyAccount]);
+  const legacyId = JSON.parse(readFileSync(join(root, "config.json"), "utf8")).codexAccounts[0].id;
+  const canonicalAccount = {
+    ...legacyAccount,
+    userId: "user-deleted",
+    accessToken: "access-new",
+    refreshToken: "refresh-new",
+  };
+  applyAccountsToOpenCodex(root, [canonicalAccount]);
+
+  const configPath = join(root, "config.json");
+  const storePath = join(root, "codex-accounts.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  const store = JSON.parse(readFileSync(storePath, "utf8"));
+  config.codexAccounts = config.codexAccounts.filter((row) => row.id !== legacyId);
+  delete config.activeCodexAccountId;
+  store[legacyId] = { generation: 2, deletedAt: Date.now() };
+  writeFileSync(configPath, `${JSON.stringify(config)}\n`);
+  writeFileSync(storePath, `${JSON.stringify(store)}\n`);
+
+  const preview = applyAccountsToOpenCodex(root, [canonicalAccount], { dryRun: true });
+  assert.equal(preview.imported.length, 1);
+  assert.equal(preview.touched.includes("ocx-import-identities.json"), true);
+
+  applyAccountsToOpenCodex(root, [canonicalAccount]);
+  const afterConfig = JSON.parse(readFileSync(configPath, "utf8"));
+  const afterStore = JSON.parse(readFileSync(storePath, "utf8"));
+  const afterAliases = JSON.parse(readFileSync(join(root, "ocx-import-identities.json"), "utf8"));
+  assert.equal(afterConfig.codexAccounts.length, 1);
+  assert.notEqual(afterConfig.codexAccounts[0].id, legacyId);
+  assert.equal(afterStore[afterConfig.codexAccounts[0].id].credential.refreshToken, "refresh-new");
+  assert.equal(Object.values(afterAliases.codexAccounts).includes(legacyId), false);
+  assert.equal(verifyOpenCodex(root).ok, true);
+});
+
+test("re-import clears a tombstone on the current deterministic account record", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-current-tombstone-"));
+  const account = {
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-current-tombstone",
+    userId: "user-current-tombstone",
+    email: "current-tombstone@example.invalid",
+    accessToken: "access-old",
+    refreshToken: "refresh-old",
+    expiresAt: 2000000000000,
+  };
+  applyAccountsToOpenCodex(root, [account]);
+  const configPath = join(root, "config.json");
+  const storePath = join(root, "codex-accounts.json");
+  const config = JSON.parse(readFileSync(configPath, "utf8"));
+  const recordId = config.codexAccounts[0].id;
+  const store = JSON.parse(readFileSync(storePath, "utf8"));
+  config.codexAccounts = [];
+  delete config.activeCodexAccountId;
+  store[recordId] = { generation: 2, deletedAt: Date.now() };
+  writeFileSync(configPath, `${JSON.stringify(config)}\n`);
+  writeFileSync(storePath, `${JSON.stringify(store)}\n`);
+
+  applyAccountsToOpenCodex(root, [{
+    ...account,
+    accessToken: "access-new",
+    refreshToken: "refresh-new",
+  }]);
+
+  const afterStore = JSON.parse(readFileSync(storePath, "utf8"));
+  assert.equal(afterStore[recordId].credential.refreshToken, "refresh-new");
+  assert.equal("deletedAt" in afterStore[recordId], false);
+  assert.equal(verifyOpenCodex(root).ok, true);
+});
+
+test("verify rejects an active config row backed by a deleted credential record", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-import-deleted-verify-"));
+  applyAccountsToOpenCodex(root, [{
+    provider: "openai",
+    kind: "codex-oauth",
+    sourceFormat: "fixture",
+    accountId: "workspace-deleted-verify",
+    userId: "user-deleted-verify",
+    email: "deleted-verify@example.invalid",
+    accessToken: "access-placeholder",
+    refreshToken: "refresh-placeholder",
+    expiresAt: 2000000000000,
+  }]);
+  const config = JSON.parse(readFileSync(join(root, "config.json"), "utf8"));
+  const storePath = join(root, "codex-accounts.json");
+  const store = JSON.parse(readFileSync(storePath, "utf8"));
+  store[config.codexAccounts[0].id].deletedAt = Date.now();
+  writeFileSync(storePath, `${JSON.stringify(store)}\n`);
+
+  const report = verifyOpenCodex(root);
+
+  assert.equal(report.ok, false);
+  assert.match(report.issues.join("\n"), /deletedAt|已删除/);
+});
+
 test("a userless export fails closed when the workspace already has user-key records", () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-import-team-"));
   const account = {

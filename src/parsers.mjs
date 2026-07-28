@@ -413,6 +413,9 @@ export function redactAccount(account) {
     expiresAt: account.expiresAt || null,
     expiresAtSource: account.expiresAtSource,
     ...(account.refreshable === false ? { refreshable: false } : {}),
+    ...(typeof account.targetAccountFingerprint === "string"
+      ? { targetAccountFingerprint: account.targetAccountFingerprint }
+      : {}),
     fingerprint: stableFingerprint(account),
   };
 }

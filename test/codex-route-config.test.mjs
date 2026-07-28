@@ -24,6 +24,10 @@ ${fallback}`;
 
   assert.match(result.content, /^model_provider = "opencodex_local"$/m);
   assert.match(result.content, /\[model_providers\.opencodex_local\]/);
+  assert.match(
+    result.content,
+    /^http_headers = \{ "X-OpenAI-Actor-Authorization" = "opencodex-local" \}$/m,
+  );
   assert.match(result.content, /\[model_providers\.codex_local_access\]/);
   assert.match(result.content, /^openai_base_url = "http:\/\/127\.0\.0\.1:10100\/v1"$/m);
   assert.equal(result.changed, true);

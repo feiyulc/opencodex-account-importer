@@ -21,6 +21,12 @@ function accountKey(account) {
   return account.accountId || account.email || stableFingerprint(account);
 }
 
+function liveAccountFingerprint(provider, id) {
+  return createHash("sha256")
+    .update(`opencodex-live-account:${provider}\0${id}`)
+    .digest("hex");
+}
+
 function atomicWriteJson(path, value) {
   const temp = `${path}.tmp-${process.pid}-${Math.random().toString(16).slice(2)}`;
   try {
@@ -134,10 +140,23 @@ function findCodexId(config, store, aliases, account) {
       assertCompatibleCodexKind(store, aliasedId, account);
       return aliasedId;
     }
-    throw new OpenCodexTargetError(
-      "导入器身份别名指向不存在的 OpenCodex 记录",
-      "CODEX_ACCOUNT_ALIAS_INVALID",
-    );
+    const tombstone = typeof aliasedId === "string" ? store[aliasedId] : null;
+    const claimedByAnotherIdentity = typeof aliasedId === "string"
+      && Object.entries(aliases.codexAccounts)
+        .some(([otherIdentityId, recordId]) => otherIdentityId !== deterministicId && recordId === aliasedId);
+    if (
+      tombstone
+      && tombstone.deletedAt != null
+      && tombstone.credential == null
+      && !claimedByAnotherIdentity
+    ) {
+      delete aliases.codexAccounts[deterministicId];
+    } else {
+      throw new OpenCodexTargetError(
+        "导入器身份别名指向不存在的 OpenCodex 记录",
+        "CODEX_ACCOUNT_ALIAS_INVALID",
+      );
+    }
   }
 
   if (account.provider === "openai" && account.kind === "codex-oauth") {
@@ -243,13 +262,17 @@ function addOAuthAccount(auth, account, activate) {
   if (existing) {
     existing.credential = credential;
     if (activate || !current.activeAccountId) current.activeAccountId = existing.id;
+    current.accounts = accounts;
+    auth[provider] = current;
+    return existing.id;
   } else {
     const id = createHash("sha256").update(`${provider}\0${identity}`).digest("hex").slice(0, 8);
     accounts.push({ id, credential, addedAt: Date.now() });
     if (activate || !current.activeAccountId) current.activeAccountId = id;
+    current.accounts = accounts;
+    auth[provider] = current;
+    return id;
   }
-  current.accounts = accounts;
-  auth[provider] = current;
 }
 
 function addCodexAccount(config, store, aliases, account, activate) {
@@ -291,6 +314,7 @@ function addCodexAccount(config, store, aliases, account, activate) {
       chatgptAccountId: account.accountId,
     },
   };
+  delete nextRecord.deletedAt;
   delete nextRecord.lastCodexValidatedAt;
   delete nextRecord.lastCodexValidationStatus;
   delete nextRecord.lastCodexValidationError;
@@ -307,7 +331,10 @@ function addCodexAccount(config, store, aliases, account, activate) {
   }
   store[id] = nextRecord;
   if (activate || !config.activeCodexAccountId) config.activeCodexAccountId = id;
-  return account.kind === "codex-agent-identity" ? undefined : Boolean(effectiveRefreshToken);
+  return {
+    id,
+    refreshable: account.kind === "codex-agent-identity" ? undefined : Boolean(effectiveRefreshToken),
+  };
 }
 
 export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryRun = false } = {}) {
@@ -327,8 +354,12 @@ export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryR
   for (const account of accounts) {
     let importedAccount = account;
     if (account.provider === "openai") {
-      const refreshable = addCodexAccount(config, store, aliases, account, activate);
-      if (refreshable !== undefined) importedAccount = { ...account, refreshable };
+      const target = addCodexAccount(config, store, aliases, account, activate);
+      importedAccount = {
+        ...account,
+        ...(target.refreshable !== undefined ? { refreshable: target.refreshable } : {}),
+        targetAccountFingerprint: liveAccountFingerprint(account.provider, target.id),
+      };
       touched.add("config.json");
       touched.add("codex-accounts.json");
     } else if (account.provider === "google-antigravity" || account.provider === "xai") {
@@ -336,7 +367,11 @@ export function applyAccountsToOpenCodex(root, accounts, { activate = true, dryR
       // refresh path will obtain a fresh access token on first use, so an empty
       // access value is intentional here; refresh_token is still mandatory in
       // the parser.
-      addOAuthAccount(auth, account, activate);
+      const targetId = addOAuthAccount(auth, account, activate);
+      importedAccount = {
+        ...account,
+        targetAccountFingerprint: liveAccountFingerprint(account.provider, targetId),
+      };
       config.providers = ensureObject(config.providers);
       config.providers[account.provider] = {
         ...(ensureObject(config.providers[account.provider])),
@@ -403,7 +438,8 @@ export function verifyOpenCodex(root) {
     if (row.id) accountIds.add(row.id);
     const record = store[row.id];
     const credential = record?.credential;
-    if (!credential) issues.push(`${row.id}: 缺少 credential`);
+    if (record?.deletedAt != null) issues.push(`${row.id}: credential 已删除（deletedAt）`);
+    else if (!credential) issues.push(`${row.id}: 缺少 credential`);
     else if (credential.authMode === "agentIdentity") {
       for (const field of ["chatgptAccountId", "agentRuntimeId", "agentPrivateKey", "taskId"]) if (typeof credential[field] !== "string" || !credential[field]) issues.push(`${row.id}: Agent Identity 字段 ${field} 不完整`);
     } else if (typeof credential.accessToken !== "string" || !credential.accessToken || typeof credential.refreshToken !== "string" || typeof credential.expiresAt !== "number") {

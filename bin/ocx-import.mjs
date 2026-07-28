@@ -206,7 +206,7 @@ let result;
 try {
   result = applyAccountsToOpenCodex(root, deduped, args);
 } catch (error) {
-  console.error(JSON.stringify({ imported: 0, errors: [{ error: safeErrorMessage(error) }] }, null, 2));
+  console.error(JSON.stringify({ imported: 0, errors: [{ code: error?.code, error: safeErrorMessage(error) }] }, null, 2));
   process.exit(1);
 }
 console.log(JSON.stringify({ ...result, preview: deduped.map(redactAccount), errors }, null, 2));

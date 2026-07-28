@@ -86,6 +86,7 @@ test("portable script keeps Finder selection and drag handlers", () => {
   assert.match(script, /choose folder/);
   assert.match(script, /on open droppedItems/);
   assert.match(script, /quoted form of inputPath/);
+  assert.match(script, /display notification "正在校验、导入并重载 OpenCodex/);
   assert.match(script, /property routeFlag : "--route"/);
 });
 

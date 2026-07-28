@@ -2,6 +2,36 @@
 
 All notable changes to this project will be documented in this file.
 
+## 0.4.10 - 2026-07-29
+
+- Retry live OpenCodex account discovery after a healthy service restart so briefly delayed account-store loading does not produce a false import failure.
+- Restore a deterministic account from an OpenCodex deletion tombstone by clearing `deletedAt`, and reject active config rows that still reference deleted credential records.
+- Include a safe workflow error code in the macOS result dialog without exposing account identities, tokens, or input paths.
+
+## 0.4.9 - 2026-07-26
+
+- Bound every macOS workflow child command so a completed account import can no longer leave the Finder application waiting indefinitely.
+- Run OpenCodex service stop/start without captured output so detached service descendants cannot keep the Finder workflow pipe open.
+- Treat OpenCodex health as the source of truth when service stop/start commands time out after already reaching the requested state.
+- Show an immediate macOS notification while validation, import, service reload, and route checks are running.
+
+## 0.4.8 - 2026-07-25
+
+- Stop a running OpenCodex service before the formal account write so its stale in-memory configuration cannot overwrite a just-imported account during shutdown.
+- Restart the service only after file verification and require a different healthy proxy PID before reporting a reload.
+- Verify every imported account against the live OpenCodex account API before the macOS application can report success.
+
+## 0.4.7 - 2026-07-25
+
+- Recreate an explicitly re-imported OpenAI account when OpenCodex deletion left its importer alias pointing to a credential-free tombstone.
+- Keep ambiguous, shared, live-credential, and malformed alias states fail-closed.
+- Show the safe alias-state error in the macOS application instead of only a generic dry-run failure.
+
+## 0.4.6 - 2026-07-25
+
+- Make Finder-launched imports able to execute npm-installed OpenCodex and Codex shims that use `#!/usr/bin/env node` even when macOS supplies a minimal `PATH`.
+- Reload the running OpenCodex service after a verified application import so newly imported accounts become visible to the live dashboard without a manual restart.
+
 ## 0.4.5 - 2026-07-25
 
 - Import fresh Sub2API OpenAI OAuth exports that contain an access token but no refresh token.

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -24,6 +25,17 @@ function fixture({ directory = false, overrides = {} } = {}) {
   const cliPath = "/safe/runtime/bin/ocx-import.mjs";
   const nodePath = "/safe/runtime/node";
   const opencodexPath = "/safe/runtime/opencodex";
+  const liveAccountId = "live-account-1";
+  const targetAccountFingerprint = createHash("sha256")
+    .update(`opencodex-live-account:openai\0${liveAccountId}`)
+    .digest("hex");
+  const importedRows = Array.from({ length: 5 }, () => ({
+    provider: "openai",
+    sourceFormat: "sub2api-openai-oauth",
+    targetAccountFingerprint,
+  }));
+  let proxyRunning = true;
+  let proxyPid = 100;
   const run = (command, args) => {
     calls.push({ command, args });
     const joined = args.join(" ");
@@ -31,7 +43,7 @@ function fixture({ directory = false, overrides = {} } = {}) {
       return {
         status: 0,
         stdout: JSON.stringify({
-          imported: Array.from({ length: 5 }, () => ({ sourceFormat: "sub2api-openai-oauth" })),
+          imported: importedRows,
         }),
         stderr: "",
       };
@@ -56,17 +68,32 @@ function fixture({ directory = false, overrides = {} } = {}) {
       return {
         status: 0,
         stdout: JSON.stringify({
-          imported: Array.from({ length: 5 }, () => ({ sourceFormat: "sub2api-openai-oauth" })),
+          imported: importedRows,
           backupPath: "/safe/backup/location",
         }),
         stderr: "",
       };
     }
     if (command === opencodexPath && args[0] === "health") {
-      return { status: 0, stdout: JSON.stringify({ ok: true }), stderr: "" };
+      return proxyRunning
+        ? { status: 0, stdout: JSON.stringify({ ok: true, pid: proxyPid }), stderr: "" }
+        : { status: 1, stdout: JSON.stringify({ ok: false, pid: null }), stderr: "" };
     }
-    if (command === opencodexPath && args[0] === "service") {
+    if (command === opencodexPath && args[0] === "service" && args[1] === "stop") {
+      proxyRunning = false;
       return { status: 0, stdout: "", stderr: "" };
+    }
+    if (command === opencodexPath && args[0] === "service" && args[1] === "start") {
+      proxyRunning = true;
+      proxyPid += 1;
+      return { status: 0, stdout: "", stderr: "" };
+    }
+    if (command === opencodexPath && args.join(" ") === "account list --json --all") {
+      return {
+        status: 0,
+        stdout: JSON.stringify({ accounts: [{ provider: "openai", id: liveAccountId }] }),
+        stderr: "",
+      };
     }
     return { status: 1, stdout: "", stderr: "unexpected command" };
   };
@@ -81,6 +108,7 @@ function fixture({ directory = false, overrides = {} } = {}) {
       ...overrides,
     },
     calls,
+    targetAccountFingerprint,
   };
 }
 
@@ -91,11 +119,14 @@ test("successful file import reloads the OpenCodex service before route reconcil
 
   assert.deepEqual(calls.map(({ args }) => args), [
     [options.cliPath, "--file", options.inputPath, "--dry-run"],
+    ["health", "--json"],
+    ["service", "stop"],
+    ["health", "--json"],
     [options.cliPath, "--file", options.inputPath],
     [options.cliPath, "--verify"],
+    ["service", "start"],
     ["health", "--json"],
-    ["service"],
-    ["health", "--json"],
+    ["account", "list", "--json", "--all"],
     [options.cliPath, "route", "reconcile"],
     [options.cliPath, "route", "verify"],
   ]);
@@ -115,12 +146,14 @@ test("directory input uses --dir without changing ordering", () => {
 
   runMacImportWorkflow(options);
 
-  assert.deepEqual(calls[0].args.slice(0, 2), [options.cliPath, "--dir"]);
-  assert.deepEqual(calls[1].args.slice(0, 2), [options.cliPath, "--dir"]);
+  const importCalls = calls.filter(({ command, args }) => command === options.nodePath && args[1] === "--dir");
+  assert.equal(importCalls.length, 2);
+  assert.deepEqual(importCalls[0].args.slice(0, 2), [options.cliPath, "--dir"]);
+  assert.deepEqual(importCalls[1].args.slice(0, 2), [options.cliPath, "--dir"]);
 });
 
 test("access-only imports succeed and the macOS summary warns that they expire", () => {
-  const { options, calls } = fixture();
+  const { options, calls, targetAccountFingerprint } = fixture();
   const originalRun = options.run;
   options.run = (command, args) => {
     if (command === options.nodePath && args[0] === options.cliPath && !args.includes("--verify") && !args.includes("route")) {
@@ -128,7 +161,12 @@ test("access-only imports succeed and the macOS summary warns that they expire",
       return {
         status: 0,
         stdout: JSON.stringify({
-          imported: [{ sourceFormat: "sub2api-openai-oauth", refreshable: false }],
+          imported: [{
+            provider: "openai",
+            sourceFormat: "sub2api-openai-oauth",
+            refreshable: false,
+            targetAccountFingerprint,
+          }],
           backupPath: args.includes("--dry-run") ? null : "/safe/backup/location",
         }),
         stderr: "",
@@ -193,7 +231,34 @@ test("dry-run reports an access-only expiry reason without exposing identities o
   assert.equal(calls.length, 1);
 });
 
-test("OpenCodex verify failure reports the backup without restarting", () => {
+test("dry-run reports a safe OpenCodex alias-state reason", () => {
+  const { options, calls } = fixture();
+  options.run = (command, args) => {
+    calls.push({ command, args });
+    return {
+      status: 1,
+      stdout: "",
+      stderr: JSON.stringify({
+        imported: 0,
+        errors: [{
+          code: "CODEX_ACCOUNT_ALIAS_INVALID",
+          error: "导入器身份别名指向不存在的 OpenCodex 记录",
+        }],
+      }),
+    };
+  };
+
+  assert.throws(
+    () => runMacImportWorkflow(options),
+    (error) => error instanceof SafeWorkflowError
+      && error.code === "DRY_RUN_FAILED"
+      && error.message.includes("导入器身份别名指向不存在的 OpenCodex 记录")
+      && error.message.includes("CODEX_ACCOUNT_ALIAS_INVALID"),
+  );
+  assert.equal(calls.length, 1);
+});
+
+test("OpenCodex verify failure reports the backup and restarts the stopped service", () => {
   const { options, calls } = fixture();
   const originalRun = options.run;
   options.run = (command, args) => {
@@ -208,7 +273,8 @@ test("OpenCodex verify failure reports the backup without restarting", () => {
     () => runMacImportWorkflow(options),
     (error) => error.code === "VERIFY_FAILED" && error.message.includes("/safe/backup/location"),
   );
-  assert.equal(calls.some(({ command }) => command === options.opencodexPath), false);
+  assert.equal(calls.some(({ args }) => args[0] === "service" && args[1] === "stop"), true);
+  assert.equal(calls.some(({ args }) => args[0] === "service" && args[1] === "start"), true);
 });
 
 test("stopped proxy does not reload the service or claim route verification", () => {
@@ -229,23 +295,39 @@ test("stopped proxy does not reload the service or claim route verification", ()
   assert.equal(calls.some(({ args }) => args[0] === "service"), false);
 });
 
-test("service reload failure preserves verified import but skips route verification", () => {
+test("service start failure reports the verified import as incomplete", () => {
   const { options, calls } = fixture();
   const originalRun = options.run;
   options.run = (command, args) => {
-    if (command === options.opencodexPath && args[0] === "service") {
+    if (command === options.opencodexPath && args[0] === "service" && args[1] === "start") {
       calls.push({ command, args });
       return { status: 1, stdout: "", stderr: "service reload failed" };
     }
     return originalRun(command, args);
   };
 
+  assert.throws(
+    () => runMacImportWorkflow(options),
+    (error) => error.code === "PROXY_RESTART_FAILED",
+  );
+  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
+});
+
+test("service command timeout does not fail an import when health reached the requested state", () => {
+  const { options } = fixture();
+  const originalRun = options.run;
+  options.run = (command, args, runOptions) => {
+    if (command === options.opencodexPath && args[0] === "service") {
+      const result = originalRun(command, args, runOptions);
+      return { ...result, status: 1, timedOut: true };
+    }
+    return originalRun(command, args, runOptions);
+  };
+
   const result = runMacImportWorkflow(options);
 
+  assert.equal(result.restart, "restarted");
   assert.equal(result.verified, true);
-  assert.equal(result.restart, "failed");
-  assert.equal(result.route, "skipped");
-  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
 });
 
 test("an unhealthy proxy after service reload never reaches route reconciliation", () => {
@@ -260,19 +342,90 @@ test("an unhealthy proxy after service reload never reaches route reconciliation
     if (command === options.opencodexPath && args[0] === "health") {
       healthCalls += 1;
       calls.push({ command, args });
-      return healthCalls === 1
-        ? { status: 0, stdout: JSON.stringify({ ok: true }), stderr: "" }
-        : { status: 1, stdout: JSON.stringify({ ok: false }), stderr: "" };
+      if (healthCalls === 1) return { status: 0, stdout: JSON.stringify({ ok: true, pid: 100 }), stderr: "" };
+      return { status: 1, stdout: JSON.stringify({ ok: false, pid: null }), stderr: "" };
     }
     return originalRun(command, args);
   };
 
+  assert.throws(
+    () => runMacImportWorkflow(options),
+    (error) => error.code === "PROXY_RESTART_FAILED",
+  );
+  assert.equal(healthCalls, 4);
+  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
+});
+
+test("a restarted service that omits the imported account fails live verification", () => {
+  const { options, calls } = fixture({ overrides: {
+    liveAccountAttempts: 2,
+    liveAccountIntervalMs: 0,
+    sleep: () => {},
+  } });
+  const originalRun = options.run;
+  options.run = (command, args) => {
+    if (command === options.opencodexPath && args.join(" ") === "account list --json --all") {
+      calls.push({ command, args });
+      return { status: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" };
+    }
+    return originalRun(command, args);
+  };
+
+  assert.throws(
+    () => runMacImportWorkflow(options),
+    (error) => error.code === "LIVE_ACCOUNT_VERIFY_FAILED",
+  );
+  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
+});
+
+test("live verification retries until the imported account becomes visible", () => {
+  const { options, calls } = fixture({ overrides: {
+    liveAccountAttempts: 2,
+    liveAccountIntervalMs: 0,
+    sleep: () => {},
+  } });
+  const originalRun = options.run;
+  let listCalls = 0;
+  options.run = (command, args, runOptions) => {
+    if (command === options.opencodexPath && args.join(" ") === "account list --json --all") {
+      listCalls += 1;
+      if (listCalls === 1) {
+        calls.push({ command, args });
+        return { status: 0, stdout: JSON.stringify({ accounts: [] }), stderr: "" };
+      }
+    }
+    return originalRun(command, args, runOptions);
+  };
+
   const result = runMacImportWorkflow(options);
 
-  assert.equal(healthCalls, 3);
-  assert.equal(result.restart, "failed");
-  assert.equal(result.route, "skipped");
-  assert.equal(calls.some(({ args }) => args.includes("reconcile")), false);
+  assert.equal(result.restart, "restarted");
+  assert.equal(listCalls, 2);
+});
+
+test("live verification retries a transient account-list command failure", () => {
+  const { options, calls } = fixture({ overrides: {
+    liveAccountAttempts: 2,
+    liveAccountIntervalMs: 0,
+    sleep: () => {},
+  } });
+  const originalRun = options.run;
+  let listCalls = 0;
+  options.run = (command, args, runOptions) => {
+    if (command === options.opencodexPath && args.join(" ") === "account list --json --all") {
+      listCalls += 1;
+      if (listCalls === 1) {
+        calls.push({ command, args });
+        return { status: 1, stdout: "", stderr: "service is still loading" };
+      }
+    }
+    return originalRun(command, args, runOptions);
+  };
+
+  const result = runMacImportWorkflow(options);
+
+  assert.equal(result.restart, "restarted");
+  assert.equal(listCalls, 2);
 });
 
 test("formatted errors never include input paths or identities", () => {

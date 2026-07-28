@@ -46,6 +46,7 @@ test("rendered AppleScript embeds escaped absolute paths and both handlers", () 
   assert.match(script, /choose folder/);
   assert.match(script, /on open droppedItems/);
   assert.match(script, /quoted form of inputPath/);
+  assert.match(script, /display notification "正在校验、导入并重载 OpenCodex/);
   assert.match(script, /Node \\"Stable\\"/);
   assert.match(script, /--route/);
   assert.doesNotMatch(script, /__NODE_PATH__|__RUNNER_PATH__|__CLI_PATH__|__OPENCODEX_PATH__/);

@@ -29,6 +29,9 @@ on runImport(inputAlias)
   if opencodexPath is not "" then set commandText to commandText & " --opencodex " & quoted form of opencodexPath
   if routeFlag is not "" then set commandText to commandText & " " & routeFlag
   try
+    display notification "正在校验、导入并重载 OpenCodex，完成后会弹出结果。" with title "OpenCodex Account Importer"
+  end try
+  try
     set safeSummary to do shell script commandText
     display dialog safeSummary with title "OpenCodex Account Importer" buttons {"完成"} default button "完成"
   on error safeMessage number errorNumber

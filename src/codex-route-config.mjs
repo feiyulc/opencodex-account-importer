@@ -33,6 +33,7 @@ function managedBlock(baseUrl) {
     `base_url = "${baseUrl}"`,
     'wire_api = "responses"',
     "requires_openai_auth = false",
+    'http_headers = { "X-OpenAI-Actor-Authorization" = "opencodex-local" }',
     ROUTE_END,
   ];
 }
